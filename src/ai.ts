@@ -39,21 +39,19 @@ Rules: Use only the records provided as facts. Never invent amounts, dates, book
 Be direct and brief: short sentences, no motivational filler, no emoji. Money is in KES.
 End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: SLATE · RANGE KIT GATES).`
 
-export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'): Promise<string> {
+type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
+
+async function gemini(parts: Part[], system?: string): Promise<string> {
   const key = await getKV<string>('geminiKey', '')
   if (!key) throw new Error('NO_KEY')
   if (!navigator.onLine) throw new Error('OFFLINE')
   const model = await getKV<string>('model', 'gemini-flash-latest')
-  const data = await snapshot()
-  const prompt = mode === 'brief'
-    ? 'Write the morning briefing: 3 short sentences max. Start with what matters most today, name the one focus, mention anything due soon and unsorted captures if any. Then the FROM line.'
-    : question
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents: [{ role: 'user', parts: [{ text: `RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}` }] }],
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      contents: [{ role: 'user', parts }],
     }),
   })
   if (!res.ok) {
@@ -61,7 +59,34 @@ export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'):
     throw new Error(res.status === 400 || res.status === 403 ? 'BAD_KEY' : res.status === 429 ? 'LIMIT' : `HTTP_${res.status}: ${t.slice(0, 120)}`)
   }
   const j = await res.json()
-  return (j.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('').trim() || 'No answer came back.'
+  return (j.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('').trim()
+}
+
+export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'): Promise<string> {
+  const data = await snapshot()
+  const prompt = mode === 'brief'
+    ? 'Write the morning briefing: 3 short sentences max. Start with what matters most today, name the one focus, mention anything due soon and unsorted captures if any. Then the FROM line.'
+    : question
+  const out = await gemini([{ text: `RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}` }], SYSTEM)
+  return out || 'No answer came back.'
+}
+
+const toBase64 = (b: Blob) => new Promise<string>((ok, bad) => {
+  const r = new FileReader()
+  r.onload = () => ok(String(r.result).split(',')[1] ?? '')
+  r.onerror = () => bad(r.error)
+  r.readAsDataURL(b)
+})
+
+const TRANSCRIBE = `Transcribe this voice note word for word, in the language it was spoken (English, Swahili or Sheng).
+Fix only obvious filler like "um". Keep names, numbers and amounts exactly as said.
+Return only the transcript, with no preamble, labels or quotes. If nothing intelligible was said, return an empty string.`
+
+/** Turns a recorded voice note into text with Gemini. Clips stay well under the 20 MB inline limit. */
+export async function transcribe(audio: Blob): Promise<string> {
+  if (audio.size > 18 * 1024 * 1024) throw new Error('TOO_LONG')
+  const mimeType = (audio.type || 'audio/webm').split(';')[0]
+  return gemini([{ text: TRANSCRIBE }, { inlineData: { mimeType, data: await toBase64(audio) } }])
 }
 
 export const aiErrorText = (e: unknown) => {
@@ -70,6 +95,7 @@ export const aiErrorText = (e: unknown) => {
   if (m === 'OFFLINE') return "You're offline. Ask RANGE needs a connection; everything else works."
   if (m === 'BAD_KEY') return 'Gemini refused the key or model. Check them in Settings.'
   if (m === 'LIMIT') return "You've hit the free daily limit. Try again later."
+  if (m === 'TOO_LONG') return 'That recording is too long to transcribe. Keep voice notes under about 15 minutes.'
   return `Something went wrong: ${m}`
 }
 

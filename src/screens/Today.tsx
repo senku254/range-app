@@ -26,6 +26,8 @@ export default function Today({ desktop, onCapture }: { desktop: boolean; onCapt
   const courtTime = useLiveQuery(() => getKV('courtTime', '06:00'), [])
   const unsorted = useLiveQuery(() => db.captures.filter((c) => !c.filed).count(), [])
   const kitSaved = useLiveQuery(() => db.money.where('goalId').equals('kit').filter((m) => m.kind === 'saved').toArray().then((r) => r.reduce((a, b) => a + b.amount, 0)), [])
+  // Sunday and Monday prompt the weekly review; the first three days of a month prompt the monthly one.
+  const reviewDue = now.getDate() <= 3 ? `Close out ${monthName(addDays(now, -now.getDate()))}` : now.getDay() === 0 || now.getDay() === 1 ? 'Look back at the week' : null
   const briefing = useBriefing(today, tasks?.length, court?.status, unsorted)
 
   const streak = (() => {
@@ -104,6 +106,9 @@ export default function Today({ desktop, onCapture }: { desktop: boolean; onCapt
           <button onClick={onCapture} className="card cut row" style={{ border: 0, color: 'inherit', textAlign: 'left' }}>
             <Icon name="plus" color="var(--fluoro)" /><div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>Capture</div><div style={{ fontSize: 12, color: 'var(--dim)', marginTop: 3 }}>Idea, shot, poster, money, voice</div></div>
           </button>
+          <a href="#/review" className="card cut row" style={{ color: 'inherit' }}>
+            <Icon name="check" color="var(--fluoro)" /><div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>{reviewDue ? 'Review is due' : 'Review'}</div><div style={{ fontSize: 12, color: reviewDue ? 'var(--fluoro)' : 'var(--dim)', marginTop: 3 }}>{reviewDue ?? 'Week, month and quarter'}</div></div><Icon name="arrow" size={16} color="var(--dim)" />
+          </a>
           <a href="#/studio" className="card cut row" style={{ color: 'inherit' }}>
             <Icon name="book" color="var(--ochre)" /><div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>Notebook</div><div style={{ fontSize: 12, color: 'var(--dim)', marginTop: 3 }}>{unsorted ? `${unsorted} unsorted` : 'All sorted'}</div></div><Icon name="arrow" size={16} color="var(--dim)" />
           </a>

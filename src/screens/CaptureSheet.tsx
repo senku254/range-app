@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { db, type CaptureType } from '../db'
 import { vibrate, ymd } from '../lib'
 import { Icon } from '../ui/bits'
+import { transcribe, aiErrorText } from '../ai'
 
 const TYPES: CaptureType[] = ['IDEA', 'TASK', 'SHOT', 'POSTER', 'MONEY', 'NOTE']
 const RULES: [RegExp, CaptureType, string][] = [
@@ -21,8 +22,11 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
   const [audio, setAudio] = useState<Blob>()
   const [secs, setSecs] = useState(0)
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [heard, setHeard] = useState(false)
   const chunks = useRef<Blob[]>([])
   const started = useRef(0)
+  const pending = useRef<Promise<string> | null>(null)
   const g = guess(text)
   useEffect(() => { if (!touched && g) setType(g[1]) }, [g, touched])
   useEffect(() => {
@@ -39,16 +43,32 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
       const mr = new MediaRecorder(stream)
       chunks.current = []
       mr.ondataavailable = (e) => chunks.current.push(e.data)
-      mr.onstop = () => { setAudio(new Blob(chunks.current, { type: mr.mimeType })); stream.getTracks().forEach((t) => t.stop()); setRec(null); vibrate(20) }
+      mr.onstop = () => { const b = new Blob(chunks.current, { type: mr.mimeType }); setAudio(b); stream.getTracks().forEach((t) => t.stop()); setRec(null); vibrate(20); autoTranscribe(b) }
       started.current = Date.now(); setSecs(0); mr.start(); setRec(mr); vibrate(30)
     } catch { setErr("Couldn't use the microphone. Allow it in your browser's site settings.") }
+  }
+
+  // Fills the text box from the voice note when a Gemini key is set and the phone is online.
+  const autoTranscribe = async (b: Blob) => {
+    if (!navigator.onLine) return
+    setBusy(true)
+    try {
+      pending.current = transcribe(b)
+      const t = await pending.current
+      if (t) { setText((cur) => (cur.trim() ? `${cur.trim()}\n${t}` : t)); setHeard(true) }
+    } catch (e) {
+      const m = e instanceof Error ? e.message : ''
+      if (m !== 'NO_KEY' && m !== 'OFFLINE') setErr(aiErrorText(e))
+    } finally { setBusy(false) }
   }
 
   const save = async () => {
     if (rec) rec.stop()
     if (!text.trim() && !audio) return onClose()
     const isTask = type === 'TASK'
-    await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask, filedTo: isTask ? 'Slate' : undefined })
+    const id = await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask, filedTo: isTask ? 'Slate' : undefined })
+    // Saved before the transcript came back: let it land on the capture when it arrives.
+    if (audio && busy && pending.current) pending.current.then((t) => { if (t) db.captures.update(id, { text: text.trim() ? `${text.trim()}\n${t}` : t }) }).catch(() => {})
     if (isTask && text.trim()) await db.tasks.add({ title: text.trim(), tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() })
     vibrate([30, 40, 30]); onClose()
   }
@@ -74,7 +94,7 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
         <div className="row" style={{ height: 64, border: '1px solid var(--line)', padding: '0 10px 0 14px' }}>
           {rec && <span className="rec" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', display: 'block' }} />}
           <div className="row" style={{ flex: 1, gap: 3 }} aria-hidden="true">{bars.map((h, i) => <span key={i} style={{ width: 3, height: rec ? h : audio ? h * .6 : h * .4, background: rec ? 'var(--red)' : audio ? 'var(--ochre)' : '#3A3D42', display: 'block', transition: 'height .2s' }} />)}</div>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{rec ? `00:${String(secs).padStart(2, '0')}` : audio ? `VOICE · ${secs}s` : 'VOICE'}</span>
+          <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{rec ? `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` : busy ? 'TRANSCRIBING…' : audio ? `VOICE · ${secs}s${heard ? ' · TEXT ADDED' : ''}` : 'VOICE'}</span>
           <button onClick={toggleRec} aria-label={rec ? 'Stop recording' : 'Record a voice note'} style={{ width: 44, height: 44, border: 0, borderRadius: '50%', background: rec ? 'var(--red)' : '#2A2C30', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={rec ? 'stop' : 'mic'} size={18} sw={2.2} /></button>
         </div>
         {err && <div style={{ color: 'var(--orange)', fontSize: 13 }}>{err}</div>}

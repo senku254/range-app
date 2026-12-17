@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { transcribe, aiErrorText } from '../ai'
 import { db, type Capture } from '../db'
 import { vibrate } from '../lib'
 import { Icon } from '../ui/bits'
@@ -91,6 +92,15 @@ function Notebook() {
 
 function CaptureRow({ c }: { c: Capture }) {
   const [url, setUrl] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const toText = async () => {
+    if (!c.audio) return
+    setBusy(true); setErr('')
+    try { const t = await transcribe(c.audio); if (t) await db.captures.update(c.id!, { text: c.text ? `${c.text}\n${t}` : t }); else setErr('Nothing clear was heard in this note.') }
+    catch (e) { setErr(aiErrorText(e)) }
+    finally { setBusy(false) }
+  }
   useEffect(() => { if (!c.audio) return; const u = URL.createObjectURL(c.audio); setUrl(u); return () => URL.revokeObjectURL(u) }, [c.audio])
   const toTask = () => { db.tasks.add({ title: c.text || 'Voice note', tag: 'TASK', date: new Date().toISOString().slice(0, 10), done: false, createdAt: Date.now() }); db.captures.update(c.id!, { filed: true, filedTo: 'Slate' }) }
   return (
@@ -101,8 +111,10 @@ function CaptureRow({ c }: { c: Capture }) {
       <div className="row" style={{ gap: 14, marginTop: 8 }}>
         {!c.filed && <button onClick={() => db.captures.update(c.id!, { filed: true, filedTo: 'Notebook' })} className="mono" style={{ fontSize: 11, border: 0, background: 'transparent', color: 'var(--ochre)', padding: '6px 0' }}>KEEP</button>}
         {!c.filed && <button onClick={toTask} className="mono" style={{ fontSize: 11, border: 0, background: 'transparent', color: 'var(--ochre)', padding: '6px 0' }}>TO SLATE</button>}
+        {c.audio && !c.text && <button onClick={toText} disabled={busy} className="mono" style={{ fontSize: 11, border: 0, background: 'transparent', color: 'var(--ochre)', padding: '6px 0' }}>{busy ? 'TRANSCRIBING…' : 'TO TEXT'}</button>}
         <button onClick={() => db.captures.delete(c.id!)} className="mono" style={{ fontSize: 11, border: 0, background: 'transparent', color: '#8C806C', padding: '6px 0' }}>DELETE</button>
       </div>
+      {err && <div style={{ fontSize: 12, color: 'var(--orange)', marginTop: 4 }}>{err}</div>}
     </div>
   )
 }

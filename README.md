@@ -42,7 +42,7 @@ The data on each device is separate until sync arrives. Use Export and Import to
 
 ## Keys (laptop)
 
-`Ctrl+K` command palette · `N` capture · `1–5` switch screens · `Ctrl+Enter` save a capture
+`Ctrl+K` command palette · `N` capture · `1–6` switch screens · `Ctrl+Enter` save a capture
 
 ## Later
 
