@@ -2,7 +2,7 @@
 
 A personal OS for one person. It's an installable web app (PWA) that runs on a Galaxy S22+ and an HP ZBook from one codebase.
 
-- **Today**: the monthly lock, one focus block with a timer, court check-in and streak, kit fund progress, and the slate.
+- **Today**: the day in five numbered steps (court, one focus block with a timer, calendar, the slate, off the clock), the monthly lock, the briefing, and tiles for the kit fund, Review, Notebook, Body and Life.
 - **Wake**: the morning screen. Opens on its own on the first launch between wake time and 9 am until court is logged.
 - **Ventures**: the RANGE Kit plan (phases, gates, Next 90 days). Clancy is parked. Ideas come from captures.
 - **Money**: kit fund vs the 2027 plan, spent, earned and saved logs, goals, and the studio board.
@@ -12,6 +12,8 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
 - **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
 - **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics.
 - **Review**: week, month and quarter, following the RANGE Kit review cadence.
+- **Body**: weekly sessions (court counts by itself), training log, habits and sleep.
+- **Life**: bills and renewals, fixed costs, errands and check-ins with people.
 
 All data lives on the device in IndexedDB and works offline. With sync on, a copy goes to your own Supabase project so the phone and laptop stay in step. Voice recordings and the Gemini key never leave the device. Back up from **Settings → Your data → Export backup**.
 
@@ -27,7 +29,7 @@ npm run build    # type-check and production build into dist/
 
 1. Sign in at vercel.com with GitHub.
 2. **Add New → Project**, pick `range-app`, and keep the detected Vite settings (build `npm run build`, output `dist`).
-3. Deploy. Every push to `main` redeploys.
+3. Deploy. Every push to `main` redeploys. Installed copies pick up the new version in the background and reload once it's ready (never while you're typing).
 
 ## Install
 
