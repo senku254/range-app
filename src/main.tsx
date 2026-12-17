@@ -22,3 +22,22 @@ ensureSeed().finally(() => {
   )
   void sync
 })
+
+// Updates: the new version downloads in the background. When it takes over, reload once so it shows,
+// but never while you're typing; then it waits until you switch away from the app.
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller
+  let done = false
+  const reload = () => { if (!done) { done = true; location.reload() } }
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return
+    const tag = document.activeElement?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') reload() })
+    } else reload()
+  })
+  // An installed app can stay open for days, so look for a new version whenever it comes back to the front.
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {})
+  })
+}
