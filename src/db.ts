@@ -1,0 +1,147 @@
+import Dexie, { type Table } from 'dexie'
+
+export type Tag = 'BODY' | 'VENTURE' | 'CLIENT' | 'LIFE' | 'STUDIO' | 'TASK'
+export interface Task { id?: number; title: string; tag: Tag; date: string; done: boolean; createdAt: number }
+export type CaptureType = 'IDEA' | 'TASK' | 'SHOT' | 'POSTER' | 'MONEY' | 'NOTE'
+export interface Capture { id?: number; text: string; type: CaptureType; audio?: Blob; durationSec?: number; createdAt: number; filed: boolean; filedTo?: string }
+export interface FocusSession { id?: number; title: string; startedAt: number; minutes: number }
+export interface CourtDay { date: string; status: 'went' | 'skipped' }
+export interface Gate { id: string; label: string; value: number; target: number; note: string; order: number }
+export interface VentureTask { id?: number; title: string; done: boolean; order: number }
+export type MoneyKind = 'spent' | 'earned' | 'saved'
+export interface MoneyEntry { id?: number; kind: MoneyKind; amount: number; note: string; goalId?: string; date: string; createdAt: number }
+export interface Goal { id: string; name: string; target: number | null; note: string; order: number }
+export interface BoardItem { id?: number; name: string; status: 'done' | 'next' | 'later'; order: number }
+export interface Job { id?: number; code: string; title: string; client: string; kind: string; stage: number; due: string; notes: string; createdAt: number }
+export interface Preset { id?: number; title: string; kind: 'CST' | 'PROMPT' | 'CHEAT'; source: string; body: string }
+export interface KV { key: string; value: unknown }
+
+class RangeDB extends Dexie {
+  tasks!: Table<Task, number>
+  captures!: Table<Capture, number>
+  focus!: Table<FocusSession, number>
+  court!: Table<CourtDay, string>
+  gates!: Table<Gate, string>
+  ventureTasks!: Table<VentureTask, number>
+  money!: Table<MoneyEntry, number>
+  goals!: Table<Goal, string>
+  board!: Table<BoardItem, number>
+  jobs!: Table<Job, number>
+  presets!: Table<Preset, number>
+  kv!: Table<KV, string>
+  constructor() {
+    super('range')
+    this.version(1).stores({
+      tasks: '++id, date, done, tag',
+      captures: '++id, createdAt, type, filed',
+      focus: '++id, startedAt',
+      court: 'date',
+      gates: 'id, order',
+      ventureTasks: '++id, order',
+      money: '++id, date, kind, goalId, createdAt',
+      goals: 'id, order',
+      board: '++id, order',
+      jobs: '++id, stage, createdAt',
+      presets: '++id, kind',
+      kv: 'key',
+    })
+  }
+}
+export const db = new RangeDB()
+
+export async function getKV<T>(key: string, fallback: T): Promise<T> {
+  const r = await db.kv.get(key)
+  return (r?.value as T) ?? fallback
+}
+export const setKV = (key: string, value: unknown) => db.kv.put({ key, value })
+
+export const PHASES = [
+  { n: 1, short: '27 EST', name: 'Establish', year: 2027, goal: 'Prove demand and build trust before owning gear; save the first kit.', gate: '150+ community members, about 76 brokered days with zero unpaid damage, 15+ pre-bookings for January 2028, kit bought.' },
+  { n: 2, short: '28 BRAND', name: 'Build the brand', year: 2028, goal: 'Turn the community into paying renters of owned kit.', gate: 'Owned lights average 5+ rental days a month for 3 months; income about 30 to 40% above salary in sight.' },
+  { n: 3, short: '29 GROW', name: 'Grow and go full-time', year: 2029, goal: 'Add cameras, get a base, founder full-time once the trigger holds.', gate: 'Trigger met 3 months running; owned gear at 7+ days a month; 3 months of fixed costs in cash.' },
+  { n: 4, short: '30 SCALE', name: 'Shop, team and RANGE Suites', year: 2030, goal: 'A shop that runs day to day without the founder at the counter.', gate: 'Suites booked 10+ days per seat a month; margin of safety above 10% for two quarters.' },
+  { n: 5, short: '31 LEAD', name: 'Lead in Kenya and East Africa', year: 2031, goal: 'First call for international productions in Kenya.', gate: 'Founder works on the business, not in it.' },
+]
+
+/** RANGE Kit base-case kit fund path (KES, saved towards first kit), from the 5-year model. */
+export const KIT_PATH = [5000, 2000, 1472, 9418, 25835, 43725, 64560, 95285, 122010, 158625, 191240, 235134]
+
+export async function ensureSeed() {
+  if (await db.kv.get('seeded')) return
+  await db.transaction('rw', db.tables, async () => {
+    await db.gates.bulkPut([
+      { id: 'community', label: 'Community', value: 0, target: 150, note: 'Jan: first 10 to 20', order: 1 },
+      { id: 'brokered', label: 'Brokered days', value: 0, target: 76, note: 'First bookings in March', order: 2 },
+      { id: 'prebook', label: 'Pre-bookings', value: 0, target: 15, note: 'List opens in October', order: 3 },
+    ])
+    const ninety = [
+      'Read the employment contract for side-business clauses',
+      'BRS name search, confirm handles, buy rangekit.co.ke',
+      'Second SIM, WhatsApp Business, invite 10 to 20 to the community',
+      'Start the KES 8,000 standing order on payday',
+      'Post 8 pieces in January (origin story)',
+      'Register the business name; NCBA account and M-Pesa till',
+      'Write rental and consignment agreements; lawyer review',
+      'Sign the first consignment partner and weekday operator',
+      'List 10 gear owners; onboard 2 to 3 by March',
+      'Set up booking, inventory and savings trackers',
+    ]
+    await db.ventureTasks.bulkAdd(ninety.map((title, i) => ({ title, done: false, order: i })))
+    await db.goals.bulkPut([
+      { id: 'kit', name: 'Kit fund · first 2-light kit', target: 215000, note: '8,000 a month, 15,000 from May, plus commission. Buy in December 2027.', order: 1 },
+      { id: 'reserve', name: 'Damage reserve', target: null, note: '10% of every commission, kept separate.', order: 2 },
+      { id: 'laptop', name: 'Laptop upgrade', target: null, note: 'After the kit.', order: 3 },
+      { id: 'emergency', name: 'Emergency fund', target: null, note: 'Months of costs you want covered.', order: 4 },
+    ])
+    await db.board.bulkAdd([
+      ['Mattress', 'done'], ['Duvet', 'done'], ['Bedsheets', 'next'], ['L-seat', 'next'], ['Fridge', 'next'], ['Microwave', 'next'],
+      ['TV', 'later'], ['TV stand', 'later'], ['Carpet', 'later'], ['Sound system', 'later'],
+    ].map(([name, status], i) => ({ name, status: status as BoardItem['status'], order: i })))
+    await db.presets.bulkAdd([
+      { kind: 'CST', title: 'Sony A7 III · S-Log3 → Rec.709', source: 'RESOLVE · CST', body: 'Color Space Transform node after your balance node.\nInput color space: Sony S-Gamut3.Cine\nInput gamma: Sony S-Log3\nOutput color space: Rec.709\nOutput gamma: Gamma 2.4\nTone mapping: Luminance mapping' },
+      { kind: 'CST', title: 'Sony A7 III · HLG → Rec.709', source: 'RESOLVE · CST', body: 'Input color space: Rec.2020\nInput gamma: Rec.2100 HLG\nOutput color space: Rec.709\nOutput gamma: Gamma 2.4\nTone mapping: Luminance mapping' },
+      { kind: 'CST', title: 'DJI Pocket 3 · D-Log M → Rec.709', source: 'RESOLVE · LUT', body: "Apply DJI's official D-Log M to Rec.709 LUT on a node after your balance node.\nExpose for the LUT: check skin and highlights after conversion, not before." },
+      { kind: 'PROMPT', title: 'Identity preservation', source: 'PROMPT · HIGGSFIELD', body: 'Keep the subject exactly as in the reference: face, skin texture, hair, body proportions, clothing, logos and text. Change only: [THE REQUESTED CHANGE]. Do not alter composition, pose or framing unless asked.' },
+      { kind: 'PROMPT', title: 'Athlete cutout engine', source: 'PROMPT · POSTER', body: 'Extract the athlete from the background as a clean transparent PNG. Preserve hair edges, jersey numbers, logos and fingers. No smoothing, no reshaping, no added detail.' },
+      { kind: 'PROMPT', title: 'Poster background engine', source: 'PROMPT · POSTER', body: 'Build a background for a sports poster: [TEAM] colours, [MOOD], grunge texture, light rays from [DIRECTION]. Leave the centre third clear for the cutout. No text, no logos.' },
+      { kind: 'CHEAT', title: 'Focal lengths', source: 'CAMERA CHEAT SHEET', body: 'Wide: 16 to 24mm (space, establishing)\nMedium: 35 to 50mm (people in context)\nClose-up: 85mm+ (faces, detail)' },
+    ])
+    await db.kv.bulkPut([
+      { key: 'monthlyLock', value: 'Start the RANGE Kit community' },
+      { key: 'focus', value: { title: 'BRS name search + handles', tag: 'VENTURE' } },
+      { key: 'courtTime', value: '06:00' },
+      { key: 'wakeTime', value: '05:40' },
+      { key: 'focusMinutes', value: 30 },
+      { key: 'model', value: 'gemini-flash-latest' },
+      { key: 'seeded', value: true },
+    ])
+  })
+}
+
+export async function exportAll() {
+  const out: Record<string, unknown[]> = {}
+  for (const t of db.tables) {
+    const rows = await t.toArray()
+    out[t.name] = rows.map((r) => {
+      const c = { ...(r as Record<string, unknown>) }
+      if (c.audio) delete c.audio
+      if (t.name === 'kv' && c.key === 'geminiKey') return null
+      return c
+    }).filter(Boolean)
+  }
+  return { app: 'RANGE', version: 1, exportedAt: new Date().toISOString(), data: out }
+}
+
+export async function importAll(json: { app?: string; data?: Record<string, unknown[]> }) {
+  if (json.app !== 'RANGE' || !json.data) throw new Error('Not a RANGE backup file')
+  await db.transaction('rw', db.tables, async () => {
+    for (const t of db.tables) {
+      const rows = json.data![t.name]
+      if (!rows) continue
+      const keep = t.name === 'kv' ? await t.get('geminiKey') : undefined
+      await t.clear()
+      await t.bulkPut(rows as never[])
+      if (keep) await t.put(keep as never)
+    }
+  })
+}
