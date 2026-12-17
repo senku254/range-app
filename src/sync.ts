@@ -12,7 +12,7 @@ import { db } from './db'
 const CFG_KEY = 'range.sync'
 const DIRTY_KEY = 'range.sync.dirty'
 const REMOTE = 'range_records'
-const NO_SYNC_KV = new Set(['geminiKey'])
+const NO_SYNC_KV = new Set(['geminiKey', 'calendarUrl', 'feedCache'])
 
 export interface SyncConfig { url: string; key: string; linked?: boolean; lastPull?: string; lastSync?: number }
 export type SyncStatus = { state: 'off' | 'signed-out' | 'idle' | 'syncing' | 'error' | 'offline'; message?: string; lastSync?: number; email?: string }
@@ -232,9 +232,9 @@ export async function linkFromCloud() {
   applying = true
   try {
     await db.transaction('rw', db.tables, async () => {
-      const keepKey = await db.kv.get('geminiKey')
+      const keep = (await db.kv.bulkGet(['geminiKey', 'calendarUrl'])).filter((k) => !!k)
       for (const t of db.tables) await t.clear()
-      if (keepKey) await db.kv.put(keepKey)
+      if (keep.length) await db.kv.bulkPut(keep)
     })
   } finally { applying = false }
   dirty = {}; saveDirty()

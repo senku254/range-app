@@ -125,7 +125,7 @@ export async function exportAll() {
     out[t.name] = rows.map((r) => {
       const c = { ...(r as Record<string, unknown>) }
       if (c.audio) delete c.audio
-      if (t.name === 'kv' && c.key === 'geminiKey') return null
+      if (t.name === 'kv' && (c.key === 'geminiKey' || c.key === 'calendarUrl')) return null
       return c
     }).filter(Boolean)
   }
@@ -138,10 +138,11 @@ export async function importAll(json: { app?: string; data?: Record<string, unkn
     for (const t of db.tables) {
       const rows = json.data![t.name]
       if (!rows) continue
-      const keep = t.name === 'kv' ? await t.get('geminiKey') : undefined
+      // Device-only secrets survive a restore.
+      const keep = t.name === 'kv' ? (await t.bulkGet(['geminiKey', 'calendarUrl'])).filter(Boolean) : []
       await t.clear()
       await t.bulkPut(rows as never[])
-      if (keep) await t.put(keep as never)
+      if (keep.length) await t.bulkPut(keep as never[])
     }
   })
 }

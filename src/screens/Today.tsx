@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV, setKV, type Tag, KIT_PATH } from '../db'
 import { addDays, hhmm, kes, longDate, monthName, notify, shortDate, vibrate, ymd } from '../lib'
 import { askRange, localBriefing } from '../ai'
+import { eventTime, eventsOn, refreshCalendar, refreshFeeds, DEFAULT_TOPICS, timeAgo, type CalCache, type FeedCache, type CalEvent } from '../online'
 import { Check, Icon, Label, Mascot, Seg, TAG_COLOR } from '../ui/bits'
 
 interface FocusRun { startedAt: number; minutes: number; pausedLeft?: number }
@@ -26,6 +27,13 @@ export default function Today({ desktop, onCapture }: { desktop: boolean; onCapt
   const courtTime = useLiveQuery(() => getKV('courtTime', '06:00'), [])
   const unsorted = useLiveQuery(() => db.captures.filter((c) => !c.filed).count(), [])
   const kitSaved = useLiveQuery(() => db.money.where('goalId').equals('kit').filter((m) => m.kind === 'saved').toArray().then((r) => r.reduce((a, b) => a + b.amount, 0)), [])
+  const cal = useLiveQuery(() => getKV<CalCache | null>('calendarCache', null), [])
+  const hasCal = useLiveQuery(() => getKV('calendarUrl', '').then(Boolean), [])
+  const feed = useLiveQuery(() => getKV<FeedCache | null>('feedCache', null), [])
+  useEffect(() => {
+    refreshCalendar()
+    getKV('interests', DEFAULT_TOPICS).then((t) => refreshFeeds(t))
+  }, [])
   // Sunday and Monday prompt the weekly review; the first three days of a month prompt the monthly one.
   const reviewDue = now.getDate() <= 3 ? `Close out ${monthName(addDays(now, -now.getDate()))}` : now.getDay() === 0 || now.getDay() === 1 ? 'Look back at the week' : null
   const briefing = useBriefing(today, tasks?.length, court?.status, unsorted)
@@ -91,6 +99,7 @@ export default function Today({ desktop, onCapture }: { desktop: boolean; onCapt
       <div style={{ display: 'grid', gridTemplateColumns: desktop ? 'repeat(auto-fit,minmax(260px,1fr))' : '1fr', gap: desktop ? 16 : 12 }}>
         <FocusCard title={focus?.title ?? ''} tag={focus?.tag ?? 'VENTURE'} mmss={mmss} running={running} paused={!!run && !running && left > 0} onToggle={toggleFocus}
           onReset={() => setKV('focusRun', null)} />
+        <AgendaCard cal={cal ?? null} connected={!!hasCal} today={today} now={now} />
         <CourtCard status={court?.status} streak={streak} courtTime={courtTime ?? '06:00'} today={today} />
         <div className="card cut">
           <div className="between"><Label>Kit fund · 2-light kit</Label><a href="#/money" className="label" style={{ color: 'var(--fluoro)' }}>OPEN</a></div>
@@ -106,6 +115,17 @@ export default function Today({ desktop, onCapture }: { desktop: boolean; onCapt
           <button onClick={onCapture} className="card cut row" style={{ border: 0, color: 'inherit', textAlign: 'left' }}>
             <Icon name="plus" color="var(--fluoro)" /><div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>Capture</div><div style={{ fontSize: 12, color: 'var(--dim)', marginTop: 3 }}>Idea, shot, poster, money, voice</div></div>
           </button>
+          {!!feed?.items.length && (
+            <a href="#/interests" className="card cut" style={{ color: 'inherit', display: 'block' }}>
+              <div className="between"><Label>Off the clock</Label><Icon name="arrow" size={16} color="var(--dim)" /></div>
+              {feed.items.slice(0, 2).map((it) => (
+                <div key={it.link} style={{ marginTop: 10 }}>
+                  <div className="mono" style={{ fontSize: 10, color: 'var(--fluoro)', letterSpacing: '.08em' }}>{it.topic.toUpperCase()} · {it.source.toUpperCase()} · {timeAgo(it.date)}</div>
+                  <div style={{ fontSize: 14, lineHeight: 1.35, marginTop: 3 }}>{it.title}</div>
+                </div>
+              ))}
+            </a>
+          )}
           <a href="#/review" className="card cut row" style={{ color: 'inherit' }}>
             <Icon name="check" color="var(--fluoro)" /><div style={{ flex: 1 }}><div style={{ fontSize: 14 }}>{reviewDue ? 'Review is due' : 'Review'}</div><div style={{ fontSize: 12, color: reviewDue ? 'var(--fluoro)' : 'var(--dim)', marginTop: 3 }}>{reviewDue ?? 'Week, month and quarter'}</div></div><Icon name="arrow" size={16} color="var(--dim)" />
           </a>
@@ -239,5 +259,42 @@ function Slate({ tasks, today, doneCount }: { tasks: { id?: number; title: strin
         <button className="btn light" aria-label="Add task" style={{ width: 46, padding: 0 }}><Icon name="plus" color="#0B0B0C" /></button>
       </form>
     </section>
+  )
+}
+
+function AgendaCard({ cal, connected, today, now }: { cal: CalCache | null; connected: boolean; today: string; now: Date }) {
+  if (!connected && !cal) return (
+    <a href="#/settings" className="card cut" style={{ color: 'inherit', display: 'block' }}>
+      <div className="between"><Label>Calendar</Label><span className="label" style={{ color: 'var(--fluoro)' }}>CONNECT</span></div>
+      <p style={{ fontSize: 14, color: 'var(--muted)', margin: '10px 0 0', lineHeight: 1.45 }}>Show your Google Calendar here, in the briefing and in Ask RANGE. One link, set up in Settings.</p>
+    </a>
+  )
+  const events = cal?.events ?? []
+  const list = eventsOn(events, today)
+  const upcoming = list.filter((e) => e.allDay || new Date(e.end) > now)
+  const done = list.length - upcoming.length
+  const next = events.find((e) => (e.allDay ? e.start > today : new Date(e.start) > now) && !list.includes(e))
+  const dayName = (e: CalEvent) => new Date(e.allDay ? `${e.start}T12:00:00` : e.start).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' })
+  return (
+    <div className="card cut">
+      <div className="between"><Label>Calendar · today</Label><span className="mono" style={{ fontSize: 10, color: 'var(--dim)' }}>{cal ? `UPDATED ${timeAgo(cal.fetchedAt).toUpperCase()}` : 'LOADING'}</span></div>
+      {upcoming.length ? (
+        <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+          {upcoming.slice(0, 4).map((e, i) => {
+            const live = !e.allDay && new Date(e.start) <= now
+            return (
+              <div key={i} className="row" style={{ gap: 12, alignItems: 'baseline' }}>
+                <span className="mono" style={{ fontSize: 12, width: 52, flexShrink: 0, color: live ? 'var(--fluoro)' : 'var(--sand)' }}>{live ? 'NOW' : eventTime(e)}</span>
+                <span style={{ fontSize: 14, lineHeight: 1.3 }}>{e.title}{e.location && <span style={{ color: 'var(--dim)', fontSize: 12 }}> · {e.location}</span>}</span>
+              </div>
+            )
+          })}
+          {upcoming.length > 4 && <span className="mono" style={{ fontSize: 10, color: 'var(--dim)' }}>+{upcoming.length - 4} MORE TODAY</span>}
+        </div>
+      ) : (
+        <p style={{ fontSize: 14, color: 'var(--muted)', margin: '10px 0 0' }}>{done ? 'Nothing else on the calendar today.' : 'Nothing on the calendar today. The day is yours to direct.'}</p>
+      )}
+      {next && <div className="mono" style={{ fontSize: 10, color: 'var(--dim)', marginTop: 10, letterSpacing: '.06em' }}>NEXT · {dayName(next).toUpperCase()} {next.allDay ? '' : eventTime(next)} · {next.title.toUpperCase()}</div>}
+    </div>
   )
 }

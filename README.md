@@ -9,6 +9,9 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
 - **Studio**: the jobs board (Brief → Refs → Draft → Revisions → Delivered), notebook, presets, and prompts.
 - **Capture**: text or voice from anywhere. Use the + button, or press `N` on the laptop.
 - **Ask RANGE**: Gemini answers from your own records only. A rule-based briefing still works offline.
+- **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
+- **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics.
+- **Review**: week, month and quarter, following the RANGE Kit review cadence.
 
 All data lives on the device in IndexedDB and works offline. With sync on, a copy goes to your own Supabase project so the phone and laptop stay in step. Voice recordings and the Gemini key never leave the device. Back up from **Settings → Your data → Export backup**.
 
@@ -39,6 +42,14 @@ npm run build    # type-check and production build into dist/
 3. **Settings → Notifications**: turn them on for focus and briefing pings.
 4. **Settings → Data**: tap **Keep my data safe** so the browser doesn't clear storage.
 
+## Connect Google Calendar
+
+On the laptop, open Google Calendar → **Settings** → click your calendar under *Settings for my calendars* → **Integrate calendar** → copy **Secret address in iCal format**. Paste it in RANGE under **Settings → Calendar**. RANGE only reads it, through its own `/api/calendar` function, and the link stays on the device (it isn't synced or backed up). Do it on each device. If you ever share that link by mistake, reset it on the same Google page.
+
+## Online helpers
+
+`api/calendar.ts` and `api/feeds.ts` run as Vercel Functions. They exist because browsers can't read calendar files or news feeds from other sites directly. The calendar function only fetches Google Calendar secret links, and the feeds function only fetches the sources listed in it, so neither can be used as an open proxy. Run `npm run check:api` to type-check them.
+
 ## Sync the phone and laptop (Supabase, free)
 
 1. Go to supabase.com, sign in with GitHub and create a **New project**. Any name and region (pick the one closest to Nairobi). Save the database password somewhere, but RANGE doesn't need it.
@@ -52,8 +63,8 @@ After that, changes sync on open, every minute while the app is open, and a few 
 
 ## Keys (laptop)
 
-`Ctrl+K` command palette · `N` capture · `1–6` switch screens · `Ctrl+Enter` save a capture
+`Ctrl+K` command palette · `N` capture · `1–7` switch screens · `Ctrl+Enter` save a capture
 
 ## Later
 
-Google Calendar sync, interests feed, Body and Life modules.
+Body and Life modules, custom feeds, calendar write-back (add events from RANGE).

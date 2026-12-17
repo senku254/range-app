@@ -1,5 +1,6 @@
 import { db, getKV, PHASES } from './db'
 import { ymd, kes } from './lib'
+import { eventsOn, eventTime, type CalCache, type FeedCache } from './online'
 
 async function snapshot() {
   const today = ymd()
@@ -15,6 +16,7 @@ async function snapshot() {
     getKV('monthlyLock', ''),
     getKV<{ title: string }>('focus', { title: '' }),
   ])
+  const [cal, feed] = await Promise.all([getKV<CalCache | null>('calendarCache', null), getKV<FeedCache | null>('feedCache', null)])
   const saved = (id: string) => money.filter((m) => m.kind === 'saved' && m.goalId === id).reduce((a, b) => a + b.amount, 0)
   return {
     today,
@@ -31,6 +33,8 @@ async function snapshot() {
     jobs: jobs.map((j) => `${j.code} ${j.title} (${j.client}) stage ${['brief', 'refs', 'draft', 'revisions', 'delivered'][j.stage]} due ${j.due || 'none'}`),
     recentCaptures: captures.map((c) => `${c.type}: ${c.text || '(voice note)'}${c.filed ? '' : ' [unsorted]'}`),
     courtLast14Days: court.map((c) => `${c.date} ${c.status}`),
+    calendarNext7Days: cal ? cal.events.map((e) => `${e.allDay ? e.start : new Date(e.start).toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.allDay ? ' (all day)' : ''} ${e.title}${e.location ? ` @ ${e.location}` : ''}`) : 'calendar not connected',
+    interestHeadlines: (feed?.items ?? []).slice(0, 10).map((i) => `[${i.topic}] ${i.title}`),
   }
 }
 
@@ -65,7 +69,7 @@ async function gemini(parts: Part[], system?: string): Promise<string> {
 export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'): Promise<string> {
   const data = await snapshot()
   const prompt = mode === 'brief'
-    ? 'Write the morning briefing: 3 short sentences max. Start with what matters most today, name the one focus, mention anything due soon and unsorted captures if any. Then the FROM line.'
+    ? 'Write the morning briefing: 3 short sentences max. Start with what matters most today, including fixed calendar events, name the one focus, mention anything due soon and unsorted captures if any. Then the FROM line.'
     : question
   const out = await gemini([{ text: `RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}` }], SYSTEM)
   return out || 'No answer came back.'
@@ -110,6 +114,10 @@ export async function localBriefing(): Promise<string> {
   ])
   const parts: string[] = []
   if (!court && new Date().getHours() < 9) parts.push(`Court at ${courtTime}.`)
+  const cal = await getKV<CalCache | null>('calendarCache', null)
+  const now = new Date()
+  const left = cal ? eventsOn(cal.events, today).filter((e) => !e.allDay && new Date(e.start) > now) : []
+  if (left.length) parts.push(`${left[0].title} at ${eventTime(left[0])}${left.length > 1 ? `, then ${left.length - 1} more on the calendar` : ''}.`)
   if (focus.title) parts.push(`Thirty minutes on ${focus.title} before you open Resolve.`)
   const soon = jobs.sort((a, b) => a.due.localeCompare(b.due))[0]
   if (soon) parts.push(`${soon.title} is due ${soon.due}.`)

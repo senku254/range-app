@@ -5,6 +5,7 @@ import { buildIcs, download, notify, ymd } from '../lib'
 import { askRange, aiErrorText } from '../ai'
 import { Label, Wordmark } from '../ui/bits'
 import SyncSettings from './SyncSettings'
+import CalendarSettings from './CalendarSettings'
 import { afterImport } from '../sync'
 
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
@@ -48,6 +49,10 @@ export default function Settings() {
           {perm !== 'granted' && perm !== 'unsupported' && <button className="btn light sm" onClick={async () => setPerm(await Notification.requestPermission())}>Turn on</button>}
           {perm === 'granted' && <button className="btn sm" onClick={() => notify('RANGE', 'Notifications work. Focus timers will ping you here.')}>Test</button>}
         </Field>
+      </Section>
+
+      <Section title="Calendar">
+        <CalendarSettings />
       </Section>
 
       <Section title="AI · Gemini">

@@ -9,13 +9,14 @@ import Money from './screens/Money'
 import Studio from './screens/Studio'
 import Settings from './screens/Settings'
 import Review from './screens/Review'
+import Interests from './screens/Interests'
 import AskPanel from './screens/AskPanel'
 import CaptureSheet from './screens/CaptureSheet'
 import Boundary from './ui/Boundary'
 import Palette from './screens/Palette'
 
-export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'review' | 'settings' | 'ask'
-const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'review', 'settings', 'ask']
+export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'review' | 'interests' | 'settings' | 'ask'
+const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'review', 'interests', 'settings', 'ask']
 const readHash = (): { route: Route; capture: boolean } => {
   const h = location.hash.replace('#/', '')
   if (h === 'capture') return { route: 'today', capture: true }
@@ -61,7 +62,7 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'n' || e.key === 'c') { e.preventDefault(); setCapture(true) }
-      const map: Record<string, Route> = { '1': 'today', '2': 'ventures', '3': 'money', '4': 'studio', '5': 'review', '6': 'settings' }
+      const map: Record<string, Route> = { '1': 'today', '2': 'ventures', '3': 'money', '4': 'studio', '5': 'review', '6': 'interests', '7': 'settings' }
       if (map[e.key]) go(map[e.key])
     }
     addEventListener('keydown', onKey)
@@ -78,6 +79,7 @@ export default function App() {
     money: <Money />,
     studio: <Studio />,
     review: <Review />,
+    interests: <Interests />,
     settings: <Settings />,
     ask: <div style={{ padding: '24px 22px' }}><AskPanel full /></div>,
     wake: null,
@@ -109,6 +111,7 @@ const NAV: { r: Route; label: string; icon: string }[] = [
   { r: 'money', label: 'Money', icon: 'money' },
   { r: 'studio', label: 'Studio', icon: 'studio' },
   { r: 'review', label: 'Review', icon: 'book' },
+  { r: 'interests', label: 'Interests', icon: 'spark' },
   { r: 'settings', label: 'Settings', icon: 'settings' },
 ]
 
