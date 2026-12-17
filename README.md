@@ -61,10 +61,18 @@ On the laptop, open Google Calendar → **Settings** → click your calendar und
 
 After that, changes sync on open, every minute while the app is open, and a few seconds after each edit. Offline edits wait and sync when you're back online. If both devices change the same thing, the latest edit wins. Free Supabase projects pause after about a week with no use. Opening RANGE counts as use, and you can resume a paused project from the dashboard.
 
+## Body and Life
+
+**Body** counts court from Today automatically and logs everything else: gym, runs, ball skills, pickup games and mobility, with minutes and effort. It also tracks daily habits (a 14-day strip, gaps are just gaps) and hours of sleep. Set the weekly session target on the This week card.
+
+**Life** keeps bills and renewals (monthly, yearly or once). Marking one paid moves it to the next due date and, if you chose, logs it in Money as spent. Fixed costs shows what three months of bills come to, a ready emergency-fund target. Errands can be sent to today's slate. Check-ins remind you when it's been a while since you reached someone.
+
+Both show up on Today (Also today tiles), in the morning briefing, and in Ask RANGE. On the phone they're under the grid icon at the top right.
+
 ## Keys (laptop)
 
-`Ctrl+K` command palette · `N` capture · `1–7` switch screens · `Ctrl+Enter` save a capture
+`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ventures, Money, Studio, Body, Life, Review, Interests, Settings) · `Ctrl+Enter` save a capture
 
 ## Later
 
-Body and Life modules, custom feeds, calendar write-back (add events from RANGE).
+Custom feeds, calendar write-back (add events from RANGE), a morning push notification.

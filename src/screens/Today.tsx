@@ -6,6 +6,7 @@ import { askRange, localBriefing } from '../ai'
 import { eventTime, eventsOn, refreshCalendar, refreshFeeds, DEFAULT_TOPICS, timeAgo, type CalCache, type FeedCache, type CalEvent } from '../online'
 import { Check, Icon, Label, Mascot, Seg, TAG_COLOR } from '../ui/bits'
 import { Art, Pill, Tilt, useParallax } from '../ui/depth'
+import { bodyWeek, dueText, lifeDue } from '../life'
 
 interface FocusRun { startedAt: number; minutes: number; pausedLeft?: number }
 type StepState = 'next' | 'done' | 'live' | 'open' | 'later'
@@ -36,12 +37,14 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   const cal = useLiveQuery(() => getKV<CalCache | null>('calendarCache', null), [])
   const hasCal = useLiveQuery(() => getKV('calendarUrl', '').then(Boolean), [])
   const feed = useLiveQuery(() => getKV<FeedCache | null>('feedCache', null), [])
+  const body = useLiveQuery(() => bodyWeek(now), [today])
+  const life = useLiveQuery(() => lifeDue(today), [today])
   useEffect(() => {
     refreshCalendar()
     getKV('interests', DEFAULT_TOPICS).then((t) => refreshFeeds(t))
   }, [])
   const reviewDue = now.getDate() <= 3 ? `Close out ${monthName(addDays(now, -now.getDate()))}` : now.getDay() === 0 || now.getDay() === 1 ? 'Look back at the week' : null
-  const briefing = useBriefing(today, tasks?.length, court?.status, unsorted, cal?.fetchedAt)
+  const briefing = useBriefing(today, tasks?.length, court?.status, unsorted, cal?.fetchedAt, life?.bills.length, life?.checkins.length)
 
   const streak = (() => {
     if (!courtAll) return 0
@@ -126,12 +129,23 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
             <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <Tile href="#/review" art="review" title={reviewDue ? 'Review due' : 'Review'} sub={reviewDue ?? 'Week · month · quarter'} hot={!!reviewDue} />
               <Tile href="#/studio" art="notebook" title="Notebook" sub={unsorted ? `${unsorted} to sort` : 'All sorted'} hot={!!unsorted} />
+              <Tile href="#/body" art="body" title="Body" sub={body ? `${body.sessions} of ${body.target} this week` : ' '} hot={!!body && body.sessions >= body.target} />
+              <Tile href="#/life" art="life" title="Life" sub={lifeLine(life, today)} hot={!!life && (life.overdue.length > 0 || life.checkins.length > 0 || life.bills.some((b) => b.due <= today))} />
             </div>
           </section>
         </div>
       </div>
     </div>
   )
+}
+
+function lifeLine(life: Awaited<ReturnType<typeof lifeDue>> | undefined, today: string) {
+  if (!life) return ' '
+  const b = life.bills[0]
+  if (b) return `${b.name} · ${dueText(b.due, today).toLowerCase()}`
+  if (life.checkins.length) return `Check in with ${life.checkins[0].name}`
+  if (life.errands.length) return `${life.errands.length} errand${life.errands.length > 1 ? 's' : ''} due`
+  return 'All clear'
 }
 
 /* ───────────── hero ───────────── */

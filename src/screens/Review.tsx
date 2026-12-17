@@ -3,7 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV, setKV, KIT_PATH } from '../db'
 import { addDays, kes, monthName, ymd } from '../lib'
 import { askRange, aiErrorText } from '../ai'
-import { Icon, Label, Seg } from '../ui/bits'
+import { Icon, Seg } from '../ui/bits'
+import { PageHero, PageTabs, Section, Stat } from '../ui/layout'
 
 type Period = 'week' | 'month' | 'quarter'
 
@@ -110,73 +111,66 @@ export default function Review() {
   const planMonth = period === 'month' && r.start.getFullYear() === 2027 ? KIT_PATH[r.start.getMonth()] - (r.start.getMonth() ? KIT_PATH[r.start.getMonth() - 1] : 0) : null
 
   return (
-    <div style={{ padding: '20px 22px 40px', maxWidth: 920 }}>
-      <Label>Review · {c.checks}</Label>
-      <h1 className="serif" style={{ margin: '10px 0 0', fontSize: 44, lineHeight: 1 }}>Look back. <em style={{ color: 'var(--fluoro)' }}>{c.title}</em></h1>
-      <div className="tabs" role="tablist" style={{ marginTop: 14 }}>
-        {(['week', 'month', 'quarter'] as Period[]).map((p) => <button key={p} role="tab" aria-selected={period === p} className={`tab${period === p ? ' on' : ''}`} style={{ textTransform: 'capitalize' }} onClick={() => { setPeriod(p); setOffset(0) }}>{p}</button>)}
-      </div>
-
-      <div className="between" style={{ marginTop: 16 }}>
-        <button className="btn ghost sm" aria-label="Previous" onClick={() => setOffset(offset - 1)} style={{ transform: 'scaleX(-1)' }}><Icon name="arrow" size={16} /></button>
-        <div className="mono" style={{ fontSize: 13, letterSpacing: '.08em' }}>{r.label.toUpperCase()}{offset === 0 ? ' · NOW' : ''}</div>
-        <button className="btn ghost sm" aria-label="Next" disabled={offset >= 0} onClick={() => setOffset(offset + 1)} style={{ opacity: offset >= 0 ? .3 : 1 }}><Icon name="arrow" size={16} /></button>
-      </div>
-
-      {s && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 10, marginTop: 16 }}>
-          <Stat label="Court" value={`${s.courtWent}`} of={`/ ${s.weekdays} weekdays`} pct={s.weekdays ? s.courtWent / s.weekdays : 0} />
-          <Stat label="Focus" value={`${s.focusCount}`} of={`blocks · ${Math.round(s.focusMin / 6) / 10} h`} />
-          <Stat label="Slate" value={`${s.tasksDone}`} of={`/ ${s.tasksTotal} done`} pct={s.tasksTotal ? s.tasksDone / s.tasksTotal : 0} />
-          <Stat label="Captures" value={`${s.captures}`} of={s.unsorted ? `${s.unsorted} unsorted` : 'all sorted'} />
-          <Stat label="Saved" value={kes(s.saved)} of={planMonth ? `plan ${kes(planMonth)}` : 'KES'} pct={planMonth ? s.saved / planMonth : undefined} hi />
-          <Stat label="Earned" value={kes(s.earned)} of="KES" />
-          <Stat label="Spent" value={kes(s.spent)} of="KES" />
-          <Stat label="Jobs" value={`${s.jobsOpen}`} of={s.jobsDue ? `open · ${s.jobsDue} due` : 'open'} />
+    <>
+      <PageHero art="review" outline={period.toUpperCase()} kicker={<>Review · {c.checks}</>}
+        title={<>Look back. <em style={{ color: 'var(--fluoro)' }}>{c.title}</em></>}
+        sub={period === 'week' ? "Ten minutes. What moved, what stuck, and next week's one thing." : period === 'month' ? 'Check the plan, the savings and the lock for next month.' : 'Gates, pricing and what to buy next.'} />
+      <PageTabs tabs={[['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter']] as const} value={period} onChange={(p) => { setPeriod(p); setOffset(0) }} label="Review period" />
+      <div className="page" style={{ paddingTop: 'var(--s3)' }}>
+        <div className="between card" style={{ padding: '8px 8px', marginBottom: 'var(--s5)', maxWidth: 560 }}>
+          <button className="iconbtn" aria-label="Previous" onClick={() => setOffset(offset - 1)} style={{ transform: 'scaleX(-1)' }}><Icon name="arrow" size={18} /></button>
+          <div style={{ fontSize: 17, fontWeight: 650 }}>{r.label}{offset === 0 && <span className="pill" style={{ marginLeft: 10, height: 24 }}>Now</span>}</div>
+          <button className="iconbtn" aria-label="Next" disabled={offset >= 0} onClick={() => setOffset(offset + 1)} style={{ opacity: offset >= 0 ? .3 : 1 }}><Icon name="arrow" size={18} /></button>
         </div>
-      )}
+        <div className="grid-12">
+          <Section className="c12" label="This period" title="The numbers">
+            {s && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(46%,190px),1fr))', gap: 'var(--gap)' }}>
+                <Stat label="Court" value={`${s.courtWent}`} of={`of ${s.weekdays} weekdays`} pct={s.weekdays ? s.courtWent / s.weekdays : 0} />
+                <Stat label="Focus" value={`${s.focusCount}`} of={`blocks · ${Math.round(s.focusMin / 6) / 10} h`} />
+                <Stat label="Slate" value={`${s.tasksDone}`} of={`of ${s.tasksTotal} done`} pct={s.tasksTotal ? s.tasksDone / s.tasksTotal : 0} />
+                <Stat label="Captures" value={`${s.captures}`} of={s.unsorted ? `${s.unsorted} unsorted` : 'all sorted'} />
+                <Stat label="Saved" value={kes(s.saved)} of={planMonth ? `plan ${kes(planMonth)} KES` : 'KES'} pct={planMonth ? s.saved / planMonth : undefined} hi />
+                <Stat label="Earned" value={kes(s.earned)} of="KES" />
+                <Stat label="Spent" value={kes(s.spent)} of="KES" />
+                <Stat label="Jobs" value={`${s.jobsOpen}`} of={s.jobsDue ? `open · ${s.jobsDue} due` : 'open'} />
+              </div>
+            )}
+          </Section>
 
-      {s && period !== 'week' && (
-        <div className="card cut" style={{ marginTop: 12 }}>
-          <Label>RANGE Kit gates</Label>
-          {s.gates.map((g) => (
-            <div key={g.id} style={{ marginTop: 12 }}>
-              <div className="between" style={{ fontSize: 13 }}><span>{g.label}</span><span className="mono">{g.value} / {g.target}</span></div>
-              <div style={{ marginTop: 6 }}><Seg pct={g.target ? g.value / g.target * 100 : 0} h={6} /></div>
+          {s && period !== 'week' && (
+            <Section className="c5" label={`Next 90 days · ${s.next90.done} of ${s.next90.total} done`} title="RANGE Kit gates">
+              <div className="card">
+                {s.gates.map((g, i) => (
+                  <div key={g.id} style={{ marginTop: i ? 18 : 0 }}>
+                    <div className="between" style={{ fontSize: 16 }}><span>{g.label}</span><span className="mono">{g.value} / {g.target}</span></div>
+                    <div style={{ marginTop: 8 }}><Seg pct={g.target ? g.value / g.target * 100 : 0} h={6} /></div>
+                  </div>
+                ))}
+              </div>
+            </Section>
+          )}
+
+          <Section className={period !== 'week' ? 'c7' : 'c8'} label="Three questions" title="Your notes"
+            action={<button className="btn sm" onClick={writeWithAI} disabled={aiBusy}><Icon name="spark" size={16} color="var(--ochre)" />{aiBusy ? 'Writing…' : 'Draft with AI'}</button>}>
+            <div className="card stack" style={{ gap: 18 }}>
+              {ai && <div style={{ fontSize: 16, lineHeight: 1.6, whiteSpace: 'pre-wrap', borderLeft: '3px solid var(--fluoro)', paddingLeft: 16, color: 'var(--muted)' }}>{ai}</div>}
+              {c.prompts.map(([k, q]) => (
+                <label key={k} className="field">
+                  <span style={{ fontSize: 17, fontWeight: 600 }}>{q}</span>
+                  <textarea className="input" rows={k === 'next' ? 2 : 3} value={draft[k] ?? ''} onChange={(e) => { setDraft({ ...draft, [k]: e.target.value }); setSaved(false) }} style={{ width: '100%', resize: 'vertical', lineHeight: 1.5 }} />
+                </label>
+              ))}
+              <div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
+                <button className="btn primary cut stamp" onClick={save}>{saved ? 'Saved' : 'Save review'}</button>
+                {period === 'week' && <span className="small">Next week's one thing becomes your focus on Today.</span>}
+                {period === 'month' && <span className="small">Next month's lock goes on Today.</span>}
+              </div>
             </div>
-          ))}
-          <div className="mono" style={{ fontSize: 11, color: 'var(--dim)', marginTop: 12 }}>NEXT 90 DAYS · {s.next90.done} / {s.next90.total} DONE</div>
-        </div>
-      )}
-
-      <div style={{ marginTop: 22 }}>
-        <div className="between"><Label>Your notes</Label>
-          <button className="btn ghost sm" onClick={writeWithAI} disabled={aiBusy}><Icon name="spark" size={14} />{aiBusy ? 'Writing…' : 'Draft with AI'}</button>
-        </div>
-        {ai && <div className="card" style={{ marginTop: 10, fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap', borderLeft: '2px solid var(--fluoro)' }}>{ai}</div>}
-        {c.prompts.map(([k, q]) => (
-          <label key={k} style={{ display: 'block', marginTop: 14 }}>
-            <div style={{ fontSize: 14, marginBottom: 6 }}>{q}</div>
-            <textarea className="input" rows={k === 'next' ? 1 : 3} value={draft[k] ?? ''} onChange={(e) => { setDraft({ ...draft, [k]: e.target.value }); setSaved(false) }} style={{ width: '100%', resize: 'vertical' }} />
-          </label>
-        ))}
-        <div className="row" style={{ gap: 12, marginTop: 14 }}>
-          <button className="btn primary cut" onClick={save}>{saved ? 'Saved' : 'Save review'}</button>
-          {period === 'week' && <span style={{ fontSize: 12, color: 'var(--dim)' }}>Next week's one thing becomes your focus on Today.</span>}
-          {period === 'month' && <span style={{ fontSize: 12, color: 'var(--dim)' }}>Next month's lock goes on Today.</span>}
+          </Section>
         </div>
       </div>
-    </div>
+    </>
   )
 }
 
-function Stat({ label, value, of, pct, hi }: { label: string; value: string; of: string; pct?: number; hi?: boolean }) {
-  return (
-    <div className="card" style={{ padding: 14 }}>
-      <Label>{label}</Label>
-      <div className="shout" style={{ fontSize: 26, marginTop: 8, color: hi ? 'var(--fluoro)' : undefined }}>{value}</div>
-      <div className="mono" style={{ fontSize: 10, color: 'var(--dim)', marginTop: 4 }}>{of}</div>
-      {pct !== undefined && <div style={{ marginTop: 8 }}><Seg pct={pct * 100} h={5} /></div>}
-    </div>
-  )
-}

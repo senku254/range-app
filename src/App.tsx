@@ -10,13 +10,16 @@ import Studio from './screens/Studio'
 import Settings from './screens/Settings'
 import Review from './screens/Review'
 import Interests from './screens/Interests'
+import Body from './screens/Body'
+import Life from './screens/Life'
+import { Art } from './ui/depth'
 import AskPanel from './screens/AskPanel'
 import CaptureSheet from './screens/CaptureSheet'
 import Boundary from './ui/Boundary'
 import Palette from './screens/Palette'
 
-export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'review' | 'interests' | 'settings' | 'ask'
-const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'review', 'interests', 'settings', 'ask']
+export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'body' | 'life' | 'review' | 'interests' | 'settings' | 'ask'
+const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'body', 'life', 'review', 'interests', 'settings', 'ask']
 const readHash = (): { route: Route; capture: boolean } => {
   const h = location.hash.replace('#/', '')
   if (h === 'capture') return { route: 'today', capture: true }
@@ -35,6 +38,7 @@ export default function App() {
   const [{ route, capture: capFromHash }, setNav] = useState(readHash)
   const [capture, setCapture] = useState(capFromHash)
   const [palette, setPalette] = useState(false)
+  const [menu, setMenu] = useState(false)
   const desktop = useMedia('(min-width: 1100px)')
   const tablet = useMedia('(min-width: 760px)')
 
@@ -62,8 +66,8 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'n' || e.key === 'c') { e.preventDefault(); setCapture(true) }
-      const map: Record<string, Route> = { '1': 'today', '2': 'ventures', '3': 'money', '4': 'studio', '5': 'review', '6': 'interests', '7': 'settings' }
-      if (map[e.key]) go(map[e.key])
+      const r = NAV[Number(e.key) - 1]?.r
+      if (r) go(r)
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -78,10 +82,12 @@ export default function App() {
     ventures: <Ventures />,
     money: <Money />,
     studio: <Studio />,
+    body: <Body />,
+    life: <Life />,
     review: <Review />,
     interests: <Interests />,
     settings: <Settings />,
-    ask: <div style={{ padding: '24px 22px' }}><AskPanel full /></div>,
+    ask: <div className="page" style={{ maxWidth: 760 }}><AskPanel full /></div>,
     wake: null,
   }[route]
 
@@ -89,40 +95,71 @@ export default function App() {
     <div style={{ minHeight: '100dvh', display: 'flex', position: 'relative' }}>
       <div className="grain" />
       {tablet && <Sidebar route={route} onCapture={openCapture} onPalette={() => setPalette(true)} />}
-      <main style={{ flex: 1, minWidth: 0, position: 'relative', zIndex: 1, paddingBottom: tablet ? 0 : 110 }}>
-        {!tablet && <TopBar route={route} />}
+      <main style={{ flex: 1, minWidth: 0, position: 'relative', zIndex: 1, paddingBottom: tablet ? 0 : 110, background: route === 'studio' ? 'var(--umber)' : undefined }}>
+        {!tablet && <TopBar route={route} onMenu={() => setMenu(true)} />}
         <div key={route} className="rise"><Boundary>{screen}</Boundary></div>
       </main>
-      {desktop && route !== 'ask' && (
-        <aside style={{ width: 340, flexShrink: 0, borderLeft: '1px solid var(--line2)', padding: '28px 22px', position: 'sticky', top: 0, height: '100dvh', zIndex: 1, display: 'flex' }}>
+      {desktop && route === 'today' && (
+        <aside style={{ width: 360, flexShrink: 0, borderLeft: '1px solid var(--line2)', padding: '32px 24px', position: 'sticky', top: 0, height: '100dvh', zIndex: 2, display: 'flex', background: 'var(--carbon)' }}>
           <AskPanel />
         </aside>
       )}
       {!tablet && <BottomNav route={route} onCapture={openCapture} />}
+      {menu && <MoreSheet route={route} onClose={() => setMenu(false)} />}
       {capture && <CaptureSheet onClose={closeCapture} />}
       {palette && <Palette onClose={() => setPalette(false)} onCapture={() => { setPalette(false); setCapture(true) }} />}
     </div>
   )
 }
 
-const NAV: { r: Route; label: string; icon: string }[] = [
+const NAV: { r: Route; label: string; icon: string; art?: string; sub?: string }[] = [
   { r: 'today', label: 'Today', icon: 'today' },
-  { r: 'ventures', label: 'Ventures', icon: 'ventures' },
-  { r: 'money', label: 'Money', icon: 'money' },
-  { r: 'studio', label: 'Studio', icon: 'studio' },
-  { r: 'review', label: 'Review', icon: 'book' },
-  { r: 'interests', label: 'Interests', icon: 'spark' },
-  { r: 'settings', label: 'Settings', icon: 'settings' },
+  { r: 'ventures', label: 'Ventures', icon: 'ventures', art: 'ventures' },
+  { r: 'money', label: 'Money', icon: 'money', art: 'kit' },
+  { r: 'studio', label: 'Studio', icon: 'studio', art: 'studio' },
+  { r: 'body', label: 'Body', icon: 'body', art: 'body', sub: 'Training, habits, sleep' },
+  { r: 'life', label: 'Life', icon: 'life', art: 'life', sub: 'Bills, errands, people' },
+  { r: 'review', label: 'Review', icon: 'book', art: 'review', sub: 'Week, month, quarter' },
+  { r: 'interests', label: 'Interests', icon: 'spark', art: 'interests', sub: 'F1, NBA, film, gear' },
+  { r: 'settings', label: 'Settings', icon: 'settings', sub: 'Day, AI, sync, backup' },
 ]
 
-function TopBar({ route }: { route: Route }) {
+function TopBar({ route, onMenu }: { route: Route; onMenu: () => void }) {
   return (
-    <div className="between" style={{ padding: 'calc(18px + var(--safe-t)) 22px 0' }}>
-      <a href="#/today" aria-label="Today"><Wordmark color={route === 'studio' ? 'var(--ochre)' : 'var(--bone)'} /></a>
-      <div className="row" style={{ gap: 4 }}>
-        <a href="#/ask" aria-label="Ask RANGE" style={{ width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="spark" color="var(--ochre)" /></a>
-        <a href="#/settings" aria-label="Settings" style={{ width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="settings" color={route === 'settings' ? 'var(--bone)' : 'var(--dim)'} /></a>
+    <div className="topbar">
+      <a href="#/today" aria-label="Today" style={{ width: 'auto', justifyContent: 'flex-start' }}><Wordmark w={92} color={route === 'studio' ? 'var(--ochre)' : 'var(--bone)'} /></a>
+      <div className="row" style={{ gap: 0 }}>
+        <a href="#/ask" aria-label="Ask RANGE"><Icon name="spark" size={22} color="var(--ochre)" /></a>
+        <button onClick={onMenu} aria-label="More screens"><Icon name="grid" size={20} color="var(--muted)" /></button>
       </div>
+    </div>
+  )
+}
+
+/** Phone menu for everything beyond the four bottom tabs, each with its photo. */
+function MoreSheet({ route, onClose }: { route: Route; onClose: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k)
+  }, [onClose])
+  const items = NAV.slice(4)
+  return (
+    <div className="sheet-back" onClick={onClose}>
+      <nav className="sheet rise" aria-label="More screens" onClick={(e) => e.stopPropagation()}>
+        <div style={{ width: 40, height: 4, background: '#3A3D42', margin: '0 auto' }} />
+        <div className="between"><div className="h-section">Everything else</div><button onClick={onClose} className="textbtn quiet">Close</button></div>
+        <div className="menu-grid">
+          {items.map((n) => (
+            <a key={n.r} href={`#/${n.r}`} onClick={onClose} className="menu-tile cut" aria-current={route === n.r ? 'page' : undefined} style={route === n.r ? { outline: '2px solid var(--fluoro)', outlineOffset: -2 } : undefined}>
+              {n.art ? <Art name={n.art} height="100%" /> : <span className="art" style={{ background: 'linear-gradient(160deg,#1B1C1F,#111113)' }} />}
+              <b>{n.label}</b><span>{n.sub}</span>
+            </a>
+          ))}
+          <a href="#/ask" onClick={onClose} className="menu-tile cut" style={{ background: 'linear-gradient(160deg,#211B12,#111113)' }}>
+            <b style={{ color: 'var(--sand)' }}>Ask RANGE</b><span>Questions about your records</span>
+          </a>
+        </div>
+      </nav>
     </div>
   )
 }
@@ -130,17 +167,16 @@ function TopBar({ route }: { route: Route }) {
 function BottomNav({ route, onCapture }: { route: Route; onCapture: () => void }) {
   const items = NAV.slice(0, 4)
   const btn = (n: typeof NAV[number]) => (
-    <a key={n.r} href={`#/${n.r}`} aria-label={n.label} aria-current={route === n.r ? 'page' : undefined}
-      style={{ width: 52, height: 52, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-      <Icon name={n.icon} color={route === n.r ? 'var(--bone)' : 'var(--dim)'} />
-      <span style={{ width: 4, height: 4, background: route === n.r ? 'var(--fluoro)' : 'transparent' }} />
+    <a key={n.r} href={`#/${n.r}`} aria-current={route === n.r ? 'page' : undefined}>
+      <Icon name={n.icon} size={22} color={route === n.r ? 'var(--fluoro)' : 'var(--dim)'} />
+      <span>{n.label}</span>
     </a>
   )
   return (
-    <nav aria-label="Main" style={{ position: 'fixed', left: 14, right: 14, bottom: 'calc(16px + var(--safe-b))', height: 66, background: 'rgba(21,21,23,.94)', backdropFilter: 'blur(10px)', border: '1px solid #222327', borderRadius: 33, display: 'flex', alignItems: 'center', justifyContent: 'space-around', zIndex: 40 }}>
+    <nav aria-label="Main" className="bnav">
       {btn(items[0])}{btn(items[1])}
-      <button onClick={onCapture} aria-label="Capture" className="stamp" style={{ width: 60, height: 54, border: 0, background: 'var(--fluoro)', display: 'flex', alignItems: 'center', justifyContent: 'center', clipPath: 'polygon(18% 0,100% 0,82% 100%,0 100%)' }}>
-        <Icon name="plus" color="#0B0B0C" size={24} sw={2.6} />
+      <button onClick={onCapture} aria-label="Capture" className="stamp" style={{ width: 64, height: 56, flexShrink: 0, margin: '0 4px', border: 0, background: 'var(--fluoro)', display: 'flex', alignItems: 'center', justifyContent: 'center', clipPath: 'polygon(18% 0,100% 0,82% 100%,0 100%)' }}>
+        <Icon name="plus" color="#0B0B0C" size={26} sw={2.6} />
       </button>
       {btn(items[2])}{btn(items[3])}
     </nav>
@@ -150,26 +186,29 @@ function BottomNav({ route, onCapture }: { route: Route; onCapture: () => void }
 function Sidebar({ route, onCapture, onPalette }: { route: Route; onCapture: () => void; onPalette: () => void }) {
   const [lock, setLock] = useState('')
   useEffect(() => { getKV('monthlyLock', '').then(setLock) }, [route])
+  const link = (n: typeof NAV[number], i: number) => (
+    <a key={n.r} href={`#/${n.r}`} aria-current={route === n.r ? 'page' : undefined} className="side-link">
+      <Icon name={n.icon} size={19} color={route === n.r ? '#0B0B0C' : 'var(--dim)'} />{n.label}<span className="k">{i + 1}</span>
+    </a>
+  )
   return (
-    <aside style={{ width: 232, flexShrink: 0, borderRight: '1px solid var(--line2)', padding: '28px 16px', display: 'flex', flexDirection: 'column', gap: 6, position: 'sticky', top: 0, height: '100dvh', zIndex: 1 }}>
-      <div style={{ margin: '0 0 22px 12px' }}><Wordmark w={96} /></div>
-      <button onClick={onPalette} className="row" style={{ height: 40, padding: '0 12px', border: '1px solid var(--line)', background: 'var(--panel)', color: 'var(--dim)', fontSize: 13, marginBottom: 6 }}>
-        <Icon name="search" size={16} /><span style={{ flex: 1, textAlign: 'left' }}>Search or ask</span><span className="mono" style={{ fontSize: 10, border: '1px solid var(--line)', padding: '2px 5px' }}>CTRL K</span>
+    <aside className="side">
+      <div style={{ margin: '0 0 24px 12px' }}><Wordmark w={104} /></div>
+      <button onClick={onPalette} className="row" style={{ height: 44, padding: '0 12px', border: '1px solid var(--line)', background: 'var(--panel)', color: 'var(--dim)', fontSize: 15, marginBottom: 8 }}>
+        <Icon name="search" size={17} /><span style={{ flex: 1, textAlign: 'left' }}>Search or ask</span><span className="mono" style={{ fontSize: 11, border: '1px solid var(--line)', padding: '2px 6px' }}>CTRL K</span>
       </button>
-      <button onClick={onCapture} className="btn primary stamp" style={{ marginBottom: 12, justifyContent: 'flex-start', gap: 10 }}><Icon name="plus" size={16} color="#0B0B0C" sw={2.6} />Capture<span className="mono" style={{ marginLeft: 'auto', fontSize: 10, fontStyle: 'normal', opacity: .6 }}>N</span></button>
-      {NAV.map((n, i) => {
-        const on = route === n.r
-        return (
-          <a key={n.r} href={`#/${n.r}`} aria-current={on ? 'page' : undefined} className="row" style={{ height: 42, padding: '0 12px', color: on ? '#0B0B0C' : 'var(--muted)', background: on ? 'var(--fluoro)' : 'transparent', fontSize: 14, fontWeight: on ? 700 : 400 }}>
-            <Icon name={n.icon} size={18} color={on ? '#0B0B0C' : 'var(--dim)'} />{n.label}<span className="mono" style={{ marginLeft: 'auto', fontSize: 10, opacity: .5 }}>{i + 1}</span>
-          </a>
-        )
-      })}
-      <div style={{ flex: 1 }} />
-      <div className="card cut">
+      <button onClick={onCapture} className="btn primary stamp" style={{ marginBottom: 14, justifyContent: 'flex-start', gap: 10 }}><Icon name="plus" size={17} color="#0B0B0C" sw={2.6} />Capture<span className="mono" style={{ marginLeft: 'auto', fontSize: 11, fontStyle: 'normal', opacity: .6 }}>N</span></button>
+      {NAV.slice(0, 4).map(link)}
+      <div className="label side-group">You</div>
+      {NAV.slice(4, 6).map((n, i) => link(n, i + 4))}
+      <div className="label side-group">Look back</div>
+      {NAV.slice(6).map((n, i) => link(n, i + 6))}
+      <a href="#/ask" aria-current={route === 'ask' ? 'page' : undefined} className="side-link"><Icon name="spark" size={19} color={route === 'ask' ? '#0B0B0C' : 'var(--ochre)'} />Ask RANGE</a>
+      <div style={{ flex: 1, minHeight: 20 }} />
+      <a href="#/review" className="card cut" style={{ color: 'inherit' }}>
         <div className="label">{new Date().toLocaleString('en', { month: 'long' }).toUpperCase()} LOCK</div>
-        <div style={{ fontSize: 13, marginTop: 8, color: 'var(--fluoro)', lineHeight: 1.35 }}>{lock || 'Set one goal for the month in Today.'}</div>
-      </div>
+        <div style={{ fontSize: 15, marginTop: 8, color: 'var(--fluoro)', lineHeight: 1.4, fontWeight: 600 }}>{lock || 'Set one goal for the month in Review.'}</div>
+      </a>
     </aside>
   )
 }

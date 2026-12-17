@@ -15,9 +15,12 @@ export default function Palette({ onClose, onCapture }: { onClose: () => void; o
     { label: 'Go to Ventures · RANGE Kit', hint: '2', run: () => go('ventures') },
     { label: 'Go to Money', hint: '3', run: () => go('money') },
     { label: 'Go to Studio', hint: '4', run: () => go('studio') },
-    { label: 'Weekly and monthly review', hint: '5', run: () => go('review') },
-    { label: 'Interests · F1, NBA, film, gear', hint: '6', run: () => go('interests') },
-    { label: 'Settings', hint: '7', run: () => go('settings') },
+    { label: 'Body · training, habits, sleep', hint: '5', run: () => go('body') },
+    { label: 'Life · bills, errands, check-ins', hint: '6', run: () => go('life') },
+    { label: 'Weekly and monthly review', hint: '7', run: () => go('review') },
+    { label: 'Interests · F1, NBA, film, gear', hint: '8', run: () => go('interests') },
+    { label: 'Settings', hint: '9', run: () => go('settings') },
+    { label: 'Log a training session', hint: '', run: () => { go('body'); setTimeout(() => document.getElementById('log')?.scrollIntoView({ behavior: 'smooth' }), 300) } },
     { label: 'Wake screen', hint: '', run: () => go('wake') },
     { label: 'Ask RANGE', hint: '', run: () => go('ask') },
     { label: 'Start focus block', hint: '', run: () => { setKV('focusRun', { startedAt: Date.now(), minutes: 30 }); go('today') } },
@@ -25,6 +28,7 @@ export default function Palette({ onClose, onCapture }: { onClose: () => void; o
   const list = cmds.filter((c) => c.label.toLowerCase().includes(q.toLowerCase()))
   const extra: Cmd[] = q.trim() ? [
     { label: `Add "${q.trim()}" to today's slate`, hint: 'TASK', run: () => db.tasks.add({ title: q.trim(), tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() }) },
+    { label: `Add "${q.trim()}" to Life errands`, hint: 'LIFE', run: () => db.errands.add({ title: q.trim(), due: '', done: false, createdAt: Date.now() }) },
     { label: `Ask RANGE: ${q.trim()}`, hint: 'AI', run: () => go('ask') },
   ] : []
   const all = [...list, ...extra]
@@ -42,12 +46,12 @@ export default function Palette({ onClose, onCapture }: { onClose: () => void; o
               if (e.key === 'ArrowUp') { e.preventDefault(); setI((x) => Math.max(0, x - 1)) }
               if (e.key === 'Enter') exec(all[i])
             }}
-            style={{ flex: 1, height: 56, background: 'transparent', border: 0, outline: 'none', fontSize: 16 }} />
+            style={{ flex: 1, height: 60, background: 'transparent', border: 0, outline: 'none', fontSize: 17 }} />
         </div>
-        <div style={{ maxHeight: 360, overflow: 'auto', padding: 6 }}>
+        <div style={{ maxHeight: 440, overflow: 'auto', padding: 6 }}>
           {all.map((c, k) => (
-            <button key={c.label} onMouseEnter={() => setI(k)} onClick={() => exec(c)} className="between" style={{ width: '100%', height: 44, padding: '0 12px', border: 0, background: k === i ? 'var(--panel2)' : 'transparent', textAlign: 'left', fontSize: 14 }}>
-              <span>{c.label}</span><span className="mono" style={{ fontSize: 10, color: k === i ? 'var(--fluoro)' : 'var(--dim)' }}>{c.hint}</span>
+            <button key={c.label} onMouseEnter={() => setI(k)} onClick={() => exec(c)} className="between" style={{ width: '100%', height: 48, padding: '0 14px', border: 0, background: k === i ? 'var(--panel2)' : 'transparent', textAlign: 'left', fontSize: 16 }}>
+              <span>{c.label}</span><span className="mono" style={{ fontSize: 12, color: k === i ? 'var(--fluoro)' : 'var(--dim)' }}>{c.hint}</span>
             </button>
           ))}
         </div>

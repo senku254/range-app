@@ -36,7 +36,9 @@ const setStatus = (s: Partial<SyncStatus>) => { status = { ...status, ...s }; li
 export const onStatus = (f: (s: SyncStatus) => void) => { listeners.add(f); f(status); return () => { listeners.delete(f) } }
 
 /** Unique across devices, still a plain number so existing screens keep working. */
-const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000)
+let lastId = 0
+// Time-based for uniqueness across devices, and always rising on this device so rows added in the same millisecond never collide.
+const newId = () => { lastId = Math.max(Date.now() * 1000 + Math.floor(Math.random() * 1000), lastId + 1); return lastId }
 
 function mark(table: string, id: unknown) {
   if (applying || id === undefined || id === null) return

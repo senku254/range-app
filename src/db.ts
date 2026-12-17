@@ -15,6 +15,19 @@ export interface BoardItem { id?: number; name: string; status: 'done' | 'next' 
 export interface Job { id?: number; code: string; title: string; client: string; kind: string; stage: number; due: string; notes: string; createdAt: number }
 export interface Preset { id?: number; title: string; kind: 'CST' | 'PROMPT' | 'CHEAT'; source: string; body: string }
 export interface KV { key: string; value: unknown }
+// Body
+export type TrainKind = 'GYM' | 'RUN' | 'SKILLS' | 'MOBILITY' | 'GAME' | 'OTHER'
+export interface Training { id?: number; date: string; kind: TrainKind; minutes: number; effort: number; note: string; createdAt: number }
+export interface Habit { id?: number; name: string; order: number; createdAt: number }
+/** One row per habit done on a day. key = `${habitId}|${date}` */
+export interface HabitDay { key: string; habitId: number; date: string }
+/** Sleep for the night that ended on `date`. */
+export interface SleepNight { date: string; hours: number }
+// Life
+export type Cadence = 'monthly' | 'yearly' | 'once'
+export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number }
+export interface Person { id?: number; name: string; every: number; last: string; note: string; createdAt: number }
+export interface Errand { id?: number; title: string; due: string; done: boolean; doneAt?: number; createdAt: number }
 
 class RangeDB extends Dexie {
   tasks!: Table<Task, number>
@@ -29,6 +42,13 @@ class RangeDB extends Dexie {
   jobs!: Table<Job, number>
   presets!: Table<Preset, number>
   kv!: Table<KV, string>
+  training!: Table<Training, number>
+  habits!: Table<Habit, number>
+  habitDays!: Table<HabitDay, string>
+  sleep!: Table<SleepNight, string>
+  bills!: Table<Bill, number>
+  people!: Table<Person, number>
+  errands!: Table<Errand, number>
   constructor() {
     super('range')
     this.version(1).stores({
@@ -44,6 +64,16 @@ class RangeDB extends Dexie {
       jobs: '++id, stage, createdAt',
       presets: '++id, kind',
       kv: 'key',
+    })
+    // v2: Body and Life
+    this.version(2).stores({
+      training: '++id, date, kind',
+      habits: '++id, order',
+      habitDays: 'key, habitId, date',
+      sleep: 'date',
+      bills: '++id, due',
+      people: '++id, last',
+      errands: '++id, due, done',
     })
   }
 }

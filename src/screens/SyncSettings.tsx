@@ -30,7 +30,7 @@ export default function SyncSettings() {
     else setChoice(n)
   }
 
-  const muted = { fontSize: 13, color: 'var(--muted)', margin: 0, lineHeight: 1.5 } as const
+  const muted = { fontSize: 15, color: 'var(--muted)', margin: 0, lineHeight: 1.55 } as const
 
   if (!cfg) return (
     <>
@@ -38,7 +38,7 @@ export default function SyncSettings() {
       <input className="input" placeholder="Project URL (https://….supabase.co)" value={url} onChange={(e) => setUrl(e.target.value)} autoComplete="off" />
       <input className="input" placeholder="Publishable key (sb_publishable_…)" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
       <button className="btn sm" disabled={busy || !url || !key} onClick={() => run(async () => { await connect(url, key); setMsg('Connected. Now sign in.') })}>{busy ? 'Checking…' : 'Connect'}</button>
-      {msg && <div style={{ fontSize: 13, color: 'var(--ochre)' }}>{msg}</div>}
+      {msg && <div style={{ fontSize: 15, color: 'var(--ochre)' }}>{msg}</div>}
     </>
   )
 
@@ -56,7 +56,7 @@ export default function SyncSettings() {
         })}>Create account</button>
         <button className="btn sm ghost" onClick={() => { disconnect(); setMsg('') }}>Use a different project</button>
       </div>
-      {msg && <div style={{ fontSize: 13, color: 'var(--ochre)' }}>{msg}</div>}
+      {msg && <div style={{ fontSize: 15, color: 'var(--ochre)' }}>{msg}</div>}
     </>
   )
 
@@ -67,7 +67,7 @@ export default function SyncSettings() {
         <button className="btn primary sm" disabled={busy} onClick={() => run(async () => { await linkFromCloud(); setChoice(null); setMsg('Done. This device now matches your other one.') })}>{busy ? 'Copying…' : 'Use the cloud copy'}</button>
         <button className="btn sm ghost" disabled={busy} onClick={() => run(async () => { await signOut(); setChoice(null) })}>Cancel</button>
       </div>
-      {msg && <div style={{ fontSize: 13, color: 'var(--ochre)' }}>{msg}</div>}
+      {msg && <div style={{ fontSize: 15, color: 'var(--ochre)' }}>{msg}</div>}
     </>
   )
 
@@ -75,20 +75,20 @@ export default function SyncSettings() {
     <>
       <p style={muted}>Signed in as {s.email}. Finish linking this device.</p>
       <button className="btn sm" disabled={busy} onClick={() => run(afterSignIn)}>Link this device</button>
-      {msg && <div style={{ fontSize: 13, color: 'var(--ochre)' }}>{msg}</div>}
+      {msg && <div style={{ fontSize: 15, color: 'var(--ochre)' }}>{msg}</div>}
     </>
   )
 
   const line = s.state === 'syncing' ? 'Syncing…' : s.state === 'offline' ? "Offline. Changes will sync when you're back online." : s.state === 'error' ? `Sync failed: ${s.message}` : `Synced ${ago(s.lastSync ?? cfg.lastSync)}`
   return (
     <>
-      <div className="between"><span style={{ fontSize: 14 }}>{s.email ?? 'Signed in'}</span><span className="mono" style={{ fontSize: 11, color: s.state === 'error' ? 'var(--red)' : 'var(--fluoro)' }}>● ON</span></div>
+      <div className="between"><span style={{ fontSize: 16 }}>{s.email ?? 'Signed in'}</span><span className="mono" style={{ fontSize: 12, color: s.state === 'error' ? 'var(--red)' : 'var(--fluoro)' }}>● ON</span></div>
       <p style={muted}>{line}</p>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <button className="btn sm" disabled={s.state === 'syncing'} onClick={() => syncNow()}>Sync now</button>
         <button className="btn sm ghost" onClick={() => run(signOut)}>Sign out</button>
       </div>
-      {msg && <div style={{ fontSize: 13, color: 'var(--ochre)' }}>{msg}</div>}
+      {msg && <div style={{ fontSize: 15, color: 'var(--ochre)' }}>{msg}</div>}
     </>
   )
 }

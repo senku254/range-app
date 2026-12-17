@@ -20,6 +20,10 @@ const PATHS: Record<string, ReactNode> = {
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
   book: <><path d="M6 3h12v18H6z" /><path d="M9 8h6" /></>,
+  body: <path d="M3 12h4l2-5 4 10 2-5h6" />,
+  life: <><path d="M4 11 12 4l8 7v9H4z" /><path d="M10 20v-5h4v5" /></>,
+  grid: <><rect x="4" y="4" width="6.5" height="6.5" /><rect x="13.5" y="4" width="6.5" height="6.5" /><rect x="4" y="13.5" width="6.5" height="6.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" /></>,
+  undo: <path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />,
 }
 export function Icon({ name, size = 20, color = 'currentColor', sw = 1.8 }: { name: string; size?: number; color?: string; sw?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{PATHS[name]}</svg>

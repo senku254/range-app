@@ -78,7 +78,7 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
     <div className="sheet-back" onClick={onClose}>
       <div className="sheet rise" role="dialog" aria-modal="true" aria-label="Capture" onClick={(e) => e.stopPropagation()}>
         <div style={{ width: 40, height: 4, background: '#3A3D42', margin: '0 auto' }} />
-        <div className="between"><div className="shout" style={{ fontSize: 22 }}>Dump it.</div><button onClick={onClose} className="mono" style={{ fontSize: 11, color: 'var(--muted)', letterSpacing: '.12em', border: 0, background: 'transparent', padding: '12px 0' }}>CLOSE</button></div>
+        <div className="between"><div className="shout" style={{ fontSize: 26 }}>Dump it.</div><button onClick={onClose} className="textbtn quiet">Close</button></div>
         <label className="stack" style={{ gap: 8 }}><span className="label">What's on your mind</span>
           <textarea autoFocus rows={4} className="input" style={{ resize: 'none', lineHeight: 1.45, fontSize: 16 }} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save() }} placeholder="Poster idea, a shot, a task, money in or out…" />
@@ -88,17 +88,17 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
         </div>
         {g && <div className="row" style={{ border: '1px solid var(--line)', padding: '12px 14px', alignItems: 'flex-start' }}>
           <Icon name="spark" size={16} color="var(--ochre)" sw={2} />
-          <div style={{ flex: 1, fontSize: 13, lineHeight: 1.45, color: '#C9CCD1' }}>Looks like {g[1] === 'IDEA' ? 'an' : 'a'} <span style={{ color: 'var(--sand)' }}>{g[1].toLowerCase()}</span>. It'll go to <span style={{ color: 'var(--sand)' }}>{type === g[1] ? g[2] : RULES.find((r) => r[1] === type)?.[2] ?? 'Notebook'}</span>.
-            <div className="mono" style={{ fontSize: 10, color: 'var(--dim)', marginTop: 6, letterSpacing: '.1em' }}>BASED ON YOUR WORDS · TAP A TYPE TO CHANGE</div></div>
+          <div style={{ flex: 1, fontSize: 15, lineHeight: 1.5, color: 'var(--muted)' }}>Looks like {g[1] === 'IDEA' ? 'an' : 'a'} <span style={{ color: 'var(--sand)' }}>{g[1].toLowerCase()}</span>. It'll go to <span style={{ color: 'var(--sand)' }}>{type === g[1] ? g[2] : RULES.find((r) => r[1] === type)?.[2] ?? 'Notebook'}</span>.
+            <div className="meta" style={{ marginTop: 6, fontSize: 11.5 }}>Based on your words · tap a type to change</div></div>
         </div>}
         <div className="row" style={{ height: 64, border: '1px solid var(--line)', padding: '0 10px 0 14px' }}>
           {rec && <span className="rec" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', display: 'block' }} />}
           <div className="row" style={{ flex: 1, gap: 3 }} aria-hidden="true">{bars.map((h, i) => <span key={i} style={{ width: 3, height: rec ? h : audio ? h * .6 : h * .4, background: rec ? 'var(--red)' : audio ? 'var(--ochre)' : '#3A3D42', display: 'block', transition: 'height .2s' }} />)}</div>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{rec ? `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` : busy ? 'TRANSCRIBING…' : audio ? `VOICE · ${secs}s${heard ? ' · TEXT ADDED' : ''}` : 'VOICE'}</span>
+          <span className="mono" style={{ fontSize: 12.5, color: 'var(--muted)' }}>{rec ? `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` : busy ? 'TRANSCRIBING…' : audio ? `VOICE · ${secs}s${heard ? ' · TEXT ADDED' : ''}` : 'VOICE'}</span>
           <button onClick={toggleRec} aria-label={rec ? 'Stop recording' : 'Record a voice note'} style={{ width: 44, height: 44, border: 0, borderRadius: '50%', background: rec ? 'var(--red)' : '#2A2C30', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={rec ? 'stop' : 'mic'} size={18} sw={2.2} /></button>
         </div>
-        {err && <div style={{ color: 'var(--orange)', fontSize: 13 }}>{err}</div>}
-        <button onClick={save} className="btn primary cut stamp" style={{ height: 52, fontSize: 15 }}>File it</button>
+        {err && <div style={{ color: 'var(--orange)', fontSize: 15 }}>{err}</div>}
+        <button onClick={save} className="btn primary cut stamp" style={{ height: 56, fontSize: 16 }}>File it</button>
       </div>
     </div>
   )

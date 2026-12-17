@@ -1,6 +1,7 @@
 import { db, getKV, PHASES } from './db'
 import { ymd, kes } from './lib'
 import { eventsOn, eventTime, type CalCache, type FeedCache } from './online'
+import { bodyLifeSnapshot, dueText, lifeDue } from './life'
 
 async function snapshot() {
   const today = ymd()
@@ -18,7 +19,9 @@ async function snapshot() {
   ])
   const [cal, feed] = await Promise.all([getKV<CalCache | null>('calendarCache', null), getKV<FeedCache | null>('feedCache', null)])
   const saved = (id: string) => money.filter((m) => m.kind === 'saved' && m.goalId === id).reduce((a, b) => a + b.amount, 0)
+  const bodyLife = await bodyLifeSnapshot()
   return {
+    ...bodyLife,
     today,
     monthlyLock: lock,
     oneFocus: focus.title,
@@ -41,7 +44,7 @@ async function snapshot() {
 const SYSTEM = `You are RANGE, the personal operating system of a Nairobi filmmaker, poster designer and founder of RANGE Kit (camera, lighting and grip rental, launching 2027).
 Rules: Use only the records provided as facts. Never invent amounts, dates, bookings or progress. If the records don't say, say so plainly.
 Be direct and brief: short sentences, no motivational filler, no emoji. Money is in KES.
-End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: SLATE · RANGE KIT GATES).`
+End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: SLATE · RANGE KIT GATES · BODY · LIFE).`
 
 type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
 
@@ -122,6 +125,10 @@ export async function localBriefing(): Promise<string> {
   const soon = jobs.sort((a, b) => a.due.localeCompare(b.due))[0]
   if (soon) parts.push(`${soon.title} is due ${soon.due}.`)
   else if (tasks.length) parts.push(`${tasks.length} open on the slate.`)
+  const life = await lifeDue(today)
+  const bill = life.bills.find((b) => b.due <= ymd(new Date(Date.now() + 2 * 86400000)))
+  if (bill) parts.push(`${bill.name} (KES ${kes(bill.amount)}) is due ${bill.due < today ? 'and late' : dueText(bill.due, today).toLowerCase()}.`)
+  if (life.checkins.length) parts.push(`Check in with ${life.checkins[0].name}.`)
   if (unsorted) parts.push(`${unsorted} capture${unsorted > 1 ? 's' : ''} waiting to be sorted.`)
   return parts.join(' ') || 'A clear day. Pick one thing and start.'
 }

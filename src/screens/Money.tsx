@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, KIT_PATH, type MoneyKind } from '../db'
-import { kes, monthShort, vibrate, ymd } from '../lib'
-import { Icon, Label, Seg } from '../ui/bits'
+import { kes, monthName, monthShort, vibrate, ymd } from '../lib'
+import { Icon, Seg } from '../ui/bits'
+import { parseYmd } from '../life'
+import { PageHero, Section, Stat } from '../ui/layout'
 
 export default function Money() {
   const entries = useLiveQuery(() => db.money.orderBy('createdAt').reverse().toArray(), [])
@@ -24,72 +26,80 @@ export default function Money() {
   const cycle = (id: number, s: string) => db.board.update(id, { status: s === 'next' ? 'done' : s === 'done' ? 'later' : 'next' })
 
   return (
-    <div style={{ padding: '20px 22px', maxWidth: 980 }} className="stack">
-      <Label>Kit fund · first 2-light kit</Label>
-      <div className="between" style={{ alignItems: 'flex-end', marginTop: 8 }}>
-        <div className="dot" style={{ fontSize: 52, lineHeight: .9 }}>{kes(kit)}</div>
-        <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', textAlign: 'right', lineHeight: 1.6 }}>KES<br />OF 215,000</div>
-      </div>
-      <div style={{ marginTop: 12 }}><Seg pct={kit / 215000 * 100} h={12} /></div>
-      <div className="mono" style={{ fontSize: 10, color: 'var(--dim)', marginTop: 8, letterSpacing: '.08em', lineHeight: 1.6 }}>8,000/MO · 15,000/MO FROM MAY · + 30% COMMISSION · BUY DEC 2027</div>
-
-      <section style={{ marginTop: 20 }}>
-        <div className="between"><Label>Plan vs actual · KES '000</Label><div className="row" style={{ gap: 10 }}><span className="label"><span style={{ display: 'inline-block', width: 8, height: 8, background: '#3A3D42', marginRight: 5 }} />PLAN</span><span className="label"><span style={{ display: 'inline-block', width: 8, height: 8, background: 'var(--fluoro)', marginRight: 5 }} />SAVED</span></div></div>
-        <div className="row" style={{ gap: 4, marginTop: 10, alignItems: 'flex-end' }} role="img" aria-label={`Kit fund plan for 2027, ending at 235,134 KES in December. Saved so far: ${kes(kit)} KES.`}>
-          {KIT_PATH.map((v, i) => (
-            <div key={i} className="stack" style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-              <div style={{ width: '100%', height: 80, display: 'flex', alignItems: 'flex-end', position: 'relative' }}>
-                <div style={{ width: '100%', height: Math.max(2, v / max * 80), background: i === curM ? '#5A5D63' : '#2E3034' }} />
-                {i <= curM && actual[i] > 0 && <div style={{ position: 'absolute', left: '25%', width: '50%', bottom: 0, height: Math.max(2, Math.min(80, actual[i] / max * 80)), background: 'var(--fluoro)' }} />}
-              </div>
-              <span className="mono" style={{ fontSize: 9, color: i === curM ? 'var(--fluoro)' : 'var(--dim)' }}>{monthShort(i)[0]}</span>
+    <>
+      <PageHero art="kit" outline="KES" kicker={<>Money · kit fund · first 2-light kit</>}
+        title={<>{kes(kit)} <em style={{ color: 'var(--fluoro)', fontSize: '.55em' }}>of 215,000</em></>}
+        sub="8,000 a month, 15,000 from May, plus 30% of commission. Buy in December 2027.">
+        <div style={{ maxWidth: 620 }}><Seg pct={kit / 215000 * 100} h={12} /></div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8, marginTop: 18, maxWidth: 520 }}>
+          <button className="btn light" style={{ padding: 0 }} onClick={() => setForm('saved')}><Icon name="plus" size={16} color="#0B0B0C" />Saved</button>
+          <button className="btn" style={{ background: 'rgba(11,11,12,.6)', padding: 0 }} onClick={() => setForm('earned')}><Icon name="plus" size={16} />Earned</button>
+          <button className="btn" style={{ background: 'rgba(11,11,12,.6)', padding: 0 }} onClick={() => setForm('spent')}><Icon name="plus" size={16} />Spent</button>
+        </div>
+      </PageHero>
+      <div className="page">
+        {form && <div style={{ maxWidth: 620, marginBottom: 'var(--s5)' }}><LogForm kind={form} onDone={() => setForm(null)} goals={goals?.map((g) => ({ id: g.id, name: g.name })) ?? []} /></div>}
+        <div className="grid-12">
+          <Section className="c12" label={monthName(now)} title="This month">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 'var(--gap)' }}>
+              <Stat label="Earned" value={kes(sum('earned'))} of="KES" />
+              <Stat label="Spent" value={kes(sum('spent'))} of="KES" />
+              <Stat label="Saved" value={kes(sum('saved'))} of="KES" hi />
             </div>
-          ))}
+          </Section>
+
+          <Section className="c7" label="KES thousands, 2027" title="Plan vs saved" action={<div className="row" style={{ gap: 14 }}><span className="meta"><span style={{ display: 'inline-block', width: 10, height: 10, background: '#3A3D42', marginRight: 6 }} />Plan</span><span className="meta"><span style={{ display: 'inline-block', width: 10, height: 10, background: 'var(--fluoro)', marginRight: 6 }} />Saved</span></div>}>
+            <div className="card">
+              <div className="row" style={{ gap: 6, alignItems: 'flex-end' }} role="img" aria-label={`Kit fund plan for 2027, ending at 235,134 KES in December. Saved so far: ${kes(kit)} KES.`}>
+                {KIT_PATH.map((v, i) => (
+                  <div key={i} className="stack" style={{ flex: 1, alignItems: 'center', gap: 8 }}>
+                    <span className="mono" style={{ fontSize: 11, color: i === curM ? 'var(--fluoro)' : 'var(--faint)' }}>{Math.round(v / 1000)}</span>
+                    <div style={{ width: '100%', height: 140, display: 'flex', alignItems: 'flex-end', position: 'relative' }}>
+                      <div style={{ width: '100%', height: Math.max(2, v / max * 140), background: i === curM ? '#5A5D63' : '#2E3034' }} />
+                      {i <= curM && actual[i] > 0 && <div style={{ position: 'absolute', left: '22%', width: '56%', bottom: 0, height: Math.max(2, Math.min(140, actual[i] / max * 140)), background: 'var(--fluoro)' }} />}
+                    </div>
+                    <span className="mono" style={{ fontSize: 12, color: i === curM ? 'var(--fluoro)' : 'var(--dim)' }}>{monthShort(i)[0]}</span>
+                  </div>
+                ))}
+              </div>
+              {curM < 0 && <p className="small" style={{ margin: '14px 0 0' }}>The plan starts in January 2027 with KES 5,000.</p>}
+            </div>
+          </Section>
+
+          <Section className="c5" label="Tap the amount to set a target" title="Goals">
+            <div className="card rows">
+              {goals?.map((g) => <GoalRow key={g.id} id={g.id} name={g.name} note={g.note} target={g.target} saved={saved(g.id)} />)}
+            </div>
+          </Section>
+
+          <Section className="c7" label="Latest first" title="Recent">
+            <div className="card rows">
+              {(entries ?? []).slice(0, 12).map((m) => (
+                <div key={m.id} className="row-item">
+                  <span className="meta" style={{ width: 70, flexShrink: 0, color: m.kind === 'earned' ? 'var(--fluoro)' : m.kind === 'saved' ? 'var(--ochre)' : 'var(--orange)' }}>{m.kind}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}><div className="t">{m.note || 'No note'}</div><div className="s">{parseYmd(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</div></div>
+                  <span className="mono" style={{ fontSize: 15 }}>{kes(m.amount)}</span>
+                  <button className="iconbtn" aria-label="Delete entry" onClick={() => db.money.delete(m.id!)}><Icon name="x" size={16} /></button>
+                </div>
+              ))}
+              {!entries?.length && <p className="empty">Nothing logged yet. Your first KES 8,000 goes in on payday.</p>}
+            </div>
+          </Section>
+
+          <Section className="c5" label="Tap to move: next, done, later" title="Home board">
+            <div className="card">
+              <div className="chips">
+                {board?.map((b) => (
+                  <button key={b.id} onClick={() => cycle(b.id!, b.status)} className="chip" style={{ fontFamily: 'var(--display)', fontSize: 15, letterSpacing: 0, height: 44, border: b.status === 'done' ? 0 : '1px solid #34363B', background: b.status === 'done' ? 'var(--bone)' : 'transparent', color: b.status === 'done' ? '#0B0B0C' : b.status === 'later' ? 'var(--faint)' : 'var(--bone)', textDecoration: b.status === 'done' ? 'line-through' : 'none' }}>
+                    {b.name}{b.status === 'later' && ' · later'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </Section>
         </div>
-      </section>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8, marginTop: 20 }}>
-        <button className="btn" onClick={() => setForm('spent')}>+ Spent</button>
-        <button className="btn" onClick={() => setForm('earned')}>+ Earned</button>
-        <button className="btn light" onClick={() => setForm('saved')}>+ Saved</button>
       </div>
-      {form && <LogForm kind={form} onDone={() => setForm(null)} goals={goals?.map((g) => ({ id: g.id, name: g.name })) ?? []} />}
-
-      <div className="row" style={{ gap: 8, marginTop: 14 }}>
-        {(['earned', 'spent', 'saved'] as MoneyKind[]).map((k) => (
-          <div key={k} className="card" style={{ flex: 1, padding: 12 }}><Label>{k} · {monthShort(now.getMonth())}</Label><div className="mono" style={{ fontSize: 14, marginTop: 6 }}>{kes(sum(k))}</div></div>
-        ))}
-      </div>
-
-      <section style={{ marginTop: 20 }}>
-        <Label>Goals</Label>
-        {goals?.map((g) => <GoalRow key={g.id} id={g.id} name={g.name} note={g.note} target={g.target} saved={saved(g.id)} />)}
-      </section>
-
-      <section style={{ marginTop: 20 }}>
-        <Label>Recent</Label>
-        {(entries ?? []).slice(0, 12).map((m) => (
-          <div key={m.id} className="listrow">
-            <span className="mono" style={{ fontSize: 10, width: 54, color: m.kind === 'earned' ? 'var(--fluoro)' : m.kind === 'saved' ? 'var(--ochre)' : 'var(--orange)', letterSpacing: '.1em' }}>{m.kind.toUpperCase()}</span>
-            <span style={{ flex: 1, fontSize: 14 }}>{m.note || '—'}<span className="mono" style={{ fontSize: 10, color: 'var(--dim)', marginLeft: 8 }}>{m.date.slice(5)}</span></span>
-            <span className="mono" style={{ fontSize: 13 }}>{kes(m.amount)}</span>
-            <button aria-label="Delete entry" onClick={() => db.money.delete(m.id!)} style={{ border: 0, background: 'transparent', width: 32, height: 32 }}><Icon name="x" size={14} color="var(--dim)" /></button>
-          </div>
-        ))}
-        {!entries?.length && <p style={{ color: 'var(--dim)', fontSize: 14 }}>Nothing logged yet. Your first KES 8,000 goes in on payday.</p>}
-      </section>
-
-      <section style={{ marginTop: 20 }}>
-        <Label>Studio board · tap to move</Label>
-        <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-          {board?.map((b) => (
-            <button key={b.id} onClick={() => cycle(b.id!, b.status)} className="mono" style={{ padding: '8px 10px', fontSize: 11, border: b.status === 'done' ? 0 : '1px solid #2A2C30', background: b.status === 'done' ? 'var(--bone)' : 'transparent', color: b.status === 'done' ? '#0B0B0C' : b.status === 'later' ? 'var(--dim)' : '#C9CCD1' }}>
-              {b.name}{b.status === 'later' && ' · later'}
-            </button>
-          ))}
-        </div>
-      </section>
-    </div>
+    </>
   )
 }
 
@@ -105,8 +115,8 @@ function LogForm({ kind, goals, onDone }: { kind: MoneyKind; goals: { id: string
     vibrate(30); onDone()
   }
   return (
-    <form onSubmit={submit} className="card cut stack" style={{ gap: 10, marginTop: 10 }}>
-      <div className="between"><Label>Log {kind}</Label><button type="button" onClick={onDone} aria-label="Cancel" style={{ border: 0, background: 'transparent' }}><Icon name="x" size={16} color="var(--dim)" /></button></div>
+    <form onSubmit={submit} className="card cut stack" style={{ gap: 14 }}>
+      <div className="between"><h2 className="h-section" style={{ textTransform: 'capitalize' }}>Log {kind}</h2><button type="button" onClick={onDone} aria-label="Cancel" className="iconbtn"><Icon name="x" size={18} /></button></div>
       <label className="stack" style={{ gap: 6 }}><span className="label">Amount (KES)</span><input className="input" inputMode="numeric" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="8,000" /></label>
       <label className="stack" style={{ gap: 6 }}><span className="label">Note</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'earned' ? 'Brokered day commission' : kind === 'spent' ? 'Transport' : ''} /></label>
       <div className="row" style={{ gap: 8 }}>
@@ -122,21 +132,21 @@ function GoalRow({ id, name, note, target, saved }: { id: string; name: string; 
   const [edit, setEdit] = useState(false)
   const [v, setV] = useState(String(target ?? ''))
   return (
-    <div className="listrow" style={{ display: 'block' }}>
-      <div className="between">
-        <div><div style={{ fontSize: 14 }}>{name}</div><div style={{ fontSize: 12, color: 'var(--dim)', marginTop: 3 }}>{note}</div></div>
+    <div style={{ padding: '14px 0' }}>
+      <div className="between" style={{ alignItems: 'flex-start' }}>
+        <div style={{ minWidth: 0 }}><div style={{ fontSize: 16 }}>{name}</div><div className="small" style={{ marginTop: 2 }}>{note}</div></div>
         {edit ? (
           <form onSubmit={(e) => { e.preventDefault(); db.goals.update(id, { target: Number(v.replace(/[, ]/g, '')) || null }); setEdit(false) }} className="row" style={{ gap: 6 }}>
             <input className="input" aria-label={`Target for ${name}`} inputMode="numeric" autoFocus value={v} onChange={(e) => setV(e.target.value)} style={{ width: 110, padding: '8px 10px' }} />
             <button className="btn sm light">Set</button>
           </form>
         ) : (
-          <button onClick={() => setEdit(true)} className="mono" style={{ fontSize: 11, border: 0, background: 'transparent', color: target ? 'var(--muted)' : 'var(--fluoro)', textAlign: 'right' }}>
+          <button onClick={() => setEdit(true)} className="mono" style={{ fontSize: 13, border: 0, background: 'transparent', color: target ? 'var(--muted)' : 'var(--fluoro)', textAlign: 'right', minHeight: 40, flexShrink: 0 }}>
             {kes(saved)}{target ? ` / ${kes(target)}` : ' · SET TARGET'}
           </button>
         )}
       </div>
-      {!!target && <div style={{ marginTop: 8 }}><Seg pct={saved / target * 100} h={6} /></div>}
+      {!!target && <div style={{ marginTop: 10 }}><Seg pct={saved / target * 100} h={6} /></div>}
     </div>
   )
 }
