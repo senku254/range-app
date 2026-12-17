@@ -4,6 +4,8 @@ import { db, exportAll, getKV, importAll, setKV } from '../db'
 import { buildIcs, download, notify, ymd } from '../lib'
 import { askRange, aiErrorText } from '../ai'
 import { Label, Wordmark } from '../ui/bits'
+import SyncSettings from './SyncSettings'
+import { afterImport } from '../sync'
 
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <section style={{ padding: '18px 0', borderBottom: '1px solid var(--line2)' }}><Label>{title}</Label><div className="stack" style={{ gap: 12, marginTop: 12 }}>{children}</div></section>
@@ -62,14 +64,18 @@ export default function Settings() {
         {aiMsg && <div style={{ fontSize: 13, color: 'var(--ochre)' }}>{aiMsg}</div>}
       </Section>
 
+      <Section title="Sync · phone and laptop">
+        <SyncSettings />
+      </Section>
+
       <Section title="Your data">
-        <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0, lineHeight: 1.5 }}>Everything is stored on this device and works offline. Back up weekly; phone-to-laptop sync comes in a later version.{persisted === false && ' Tap "Keep my data safe" so the browser never clears it.'}</p>
+        <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0, lineHeight: 1.5 }}>Everything is stored on this device and works offline, with or without sync. A monthly backup file is still a good habit.{persisted === false && ' Tap "Keep my data safe" so the browser never clears it.'}</p>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           {persisted === false && <button className="btn light sm" onClick={async () => setPersisted(await navigator.storage.persist())}>Keep my data safe</button>}
           <button className="btn sm" onClick={async () => { download(`range-backup-${ymd()}.json`, JSON.stringify(await exportAll(), null, 1), 'application/json'); setMsg('Backup saved to your downloads. Voice recordings are not included.') }}>Export backup</button>
           <label className="btn sm" style={{ cursor: 'pointer' }}>Import backup<input type="file" accept="application/json" style={{ display: 'none' }} onChange={async (e) => {
             const f = e.target.files?.[0]; if (!f) return
-            try { await importAll(JSON.parse(await f.text())); setMsg('Backup restored.') } catch (err) { setMsg(err instanceof Error ? err.message : 'Import failed') }
+            try { await importAll(JSON.parse(await f.text())); await afterImport(); setMsg('Backup restored.') } catch (err) { setMsg(err instanceof Error ? err.message : 'Import failed') }
           }} /></label>
         </div>
       </Section>
@@ -78,7 +84,7 @@ export default function Settings() {
       <div className="stack" style={{ alignItems: 'center', gap: 10, padding: '40px 0 20px', opacity: .7 }}>
         <span className="mask m-logo" aria-hidden="true" style={{ width: 90, height: 72, background: 'var(--dim)' }} />
         <Wordmark w={70} color="var(--dim)" />
-        <span className="mono" style={{ fontSize: 10, letterSpacing: '.2em', color: 'var(--dim)' }}>CONSUME ART · WITHOUT RANGE · V1</span>
+        <span className="mono" style={{ fontSize: 10, letterSpacing: '.2em', color: 'var(--dim)' }}>CONSUME ART · WITHOUT RANGE · V2</span>
       </div>
     </div>
   )

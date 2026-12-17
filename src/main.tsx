@@ -10,11 +10,15 @@ import '@fontsource/jetbrains-mono/700.css'
 import './index.css'
 import App from './App'
 import { ensureSeed } from './db'
+import { initSync } from './sync'
 
+// Sync hooks go in before seeding so every record gets a device-safe id.
+const sync = initSync()
 ensureSeed().finally(() => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />
     </StrictMode>,
   )
+  void sync
 })
