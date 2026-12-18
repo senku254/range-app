@@ -2,15 +2,17 @@
 
 A personal OS for one person. It's an installable web app (PWA) that runs on a Galaxy S22+ and an HP ZBook from one codebase.
 
-- **Today**: the day in five numbered steps (court, one focus block with a timer, calendar, the slate, off the clock), the monthly lock, the briefing, and tiles for the kit fund, Review, Notebook, Body and Life.
+- **Today**: a spotlit idea at the top (if you've pinned one), then the day in five numbered steps (court, one focus block with a timer, calendar, the slate, off the clock), the monthly lock, the briefing, your level and bonus calls, and tiles for the kit fund, Review, Notebook, Body and Life.
 - **Wake**: the morning screen. Opens on its own on the first launch between wake time and 9 am until court is logged.
-- **Ventures**: the RANGE Kit plan (phases, gates, Next 90 days). Clancy is parked. Ideas come from captures.
+- **Ventures**: the RANGE Kit plan (phases, gates, Next 90 days). Clancy is parked.
+- **Ideas**: every idea gets a board with a moodboard (paste Instagram, Pinterest, YouTube, TikTok or image links and they play right on the board), a shot list (add by hand, paste a list, or let AI draft one) and a brief. **Spotlight** a board and it sits at the top of Today.
+- **Rewards**: XP for everything you log, levels with crew ranks, a daily streak with rest passes, a daily call sheet with bonus calls, and badges.
 - **Money**: kit fund vs the 2027 plan, spent, earned and saved logs, goals, and the studio board.
 - **Studio**: the jobs board (Brief → Refs → Draft → Revisions → Delivered), notebook, presets, and prompts.
 - **Capture**: text or voice from anywhere. Use the + button, or press `N` on the laptop.
 - **Ask RANGE**: Gemini answers from your own records only. A rule-based briefing still works offline.
 - **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
-- **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics.
+- **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics, plus up to 8 of your own (any words: a team, a camera, a director), read from Google News.
 - **Review**: week, month and quarter, following the RANGE Kit review cadence.
 - **Body**: weekly sessions (court counts by itself), training log, habits and sleep.
 - **Life**: bills and renewals, fixed costs, errands and check-ins with people.
@@ -50,7 +52,7 @@ On the laptop, open Google Calendar → **Settings** → click your calendar und
 
 ## Online helpers
 
-`api/calendar.ts` and `api/feeds.ts` run as Vercel Functions. They exist because browsers can't read calendar files or news feeds from other sites directly. The calendar function only fetches Google Calendar secret links, and the feeds function only fetches the sources listed in it, so neither can be used as an open proxy. Run `npm run check:api` to type-check them.
+`api/calendar.ts`, `api/feeds.ts` and `api/pin.ts` run as Vercel Functions. They exist because browsers can't read calendar files or news feeds from other sites directly. The calendar function only fetches Google Calendar secret links; the feeds function only fetches the sources listed in it plus Google News searches for your own interests; the pin function only follows `pin.it` short links to the Pinterest pin they point at. None can be used as an open proxy. Run `npm run check:api` to type-check them.
 
 ## Sync the phone and laptop (Supabase, free)
 
@@ -71,10 +73,20 @@ After that, changes sync on open, every minute while the app is open, and a few 
 
 Both show up on Today (Also today tiles), in the morning briefing, and in Ask RANGE. On the phone they're under the grid icon at the top right.
 
+## Rewards
+
+XP is worked out from what you've logged, not stored, so undoing a log takes its XP back and the phone and laptop always agree. The full table is on the Rewards screen. The shape of it:
+
+- Court 40, a focus block 30, a training session 15 plus minutes × effort (about 65 at most), slate tasks 10, RANGE Kit 90-day steps 25, habits 8, sleep 5 (15 for 7 hours or more), money saved to a goal 20, reviews 60 to 200, idea boards (new 15, refs 3, each shot got 8, wrapped 100). Honest logs (a rest day, money spent) still pay a little.
+- **Call sheet**: court + one focus block + a clear slate pays 50. Two **bonus calls** a day (25 each) rotate by date.
+- **Streak**: a day counts at 50 XP. Every 7 days in a row adds 10% to all XP (up to +50%) and earns a rest pass (hold 2), which covers one missed day.
+- **No grinding**: past 300 XP in a day, XP counts half.
+- **Levels** follow a curve (level 20 in about two months of good days, 50 in about a year). Every 5 levels is a crew rank: Runner, PA, Grip, Gaffer, Focus puller, Camera op, DP, Editor, Director, Showrunner, Legend.
+
 ## Keys (laptop)
 
-`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ventures, Money, Studio, Body, Life, Review, Interests, Settings) · `Ctrl+Enter` save a capture
+`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ventures, Money, Studio, Ideas, Body, Life, Rewards, Review) · `Ctrl+Enter` save a capture
 
 ## Later
 
-Custom feeds, calendar write-back (add events from RANGE), a morning push notification.
+Calendar write-back (add events from RANGE), a morning push notification.

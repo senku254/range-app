@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { getKV, setKV } from '../db'
-import { DEFAULT_TOPICS, refreshFeeds, timeAgo, TOPICS, type FeedCache, type FeedItem } from '../online'
+import { CUSTOM, customLabel, DEFAULT_TOPICS, isCustom, MAX_CUSTOM, refreshFeeds, timeAgo, TOPICS, type FeedCache, type FeedItem } from '../online'
 import { Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, Section } from '../ui/layout'
@@ -13,6 +13,7 @@ export default function Interests() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [editing, setEditing] = useState(false)
+  const [mine, setMine] = useState('')
 
   const load = async (t: string[], force = false) => {
     setBusy(true); setErr('')
@@ -25,6 +26,16 @@ export default function Interests() {
   const toggle = (id: string) => {
     const cur = topics ?? DEFAULT_TOPICS
     setKV('interests', cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id])
+  }
+  const custom = (topics ?? []).filter(isCustom)
+  const addMine = (e: React.FormEvent) => {
+    e.preventDefault()
+    const words = mine.replace(/[,|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+    if (!words) return
+    const cur = topics ?? DEFAULT_TOPICS
+    if (custom.length >= MAX_CUSTOM) { setErr(`You can follow up to ${MAX_CUSTOM} of your own. Remove one to add another.`); return }
+    if (!cur.some((t) => t.toLowerCase() === (CUSTOM + words).toLowerCase())) setKV('interests', [...cur, CUSTOM + words])
+    setMine('')
   }
   const items = (feed?.items ?? []).filter((i) => filter === 'all' || i.topic === filter)
   const shown = [...new Set((feed?.items ?? []).map((i) => i.topic))]
@@ -41,16 +52,31 @@ export default function Interests() {
       </div>
       <div className="page" style={{ paddingTop: 'var(--s2)' }}>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 'var(--s4)' }}>
-          <button className="btn sm" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Choose topics'}</button>
+          <button className={`btn sm${editing ? '' : ' light'}`} onClick={() => setEditing(!editing)}>{editing ? 'Done' : <><Icon name="plus" size={16} color="#0B0B0C" />Add or choose topics</>}</button>
           <button className="btn sm" aria-label="Refresh" disabled={busy} onClick={() => load(topics ?? DEFAULT_TOPICS, true)}>{busy ? 'Loading…' : 'Refresh'}</button>
           {!!feed?.failed.length && <span className="small">Couldn't load: {feed.failed.join(', ')}</span>}
         </div>
         {editing && (
-          <Section label="Tap to follow or unfollow" title="Topics">
-            <div className="card chips" style={{ marginBottom: 'var(--s5)' }}>
-              {TOPICS.map((t) => <button key={t.id} className={`chip${topics?.includes(t.id) ? ' on' : ''}`} onClick={() => toggle(t.id)}>{t.label.toUpperCase()}</button>)}
-            </div>
-          </Section>
+          <div className="grid-12" style={{ marginBottom: 'var(--s5)' }}>
+            <Section className="c7" label="Tap to follow or unfollow" title="Topics">
+              <div className="card chips">
+                {TOPICS.map((t) => <button key={t.id} className={`chip${topics?.includes(t.id) ? ' on' : ''}`} onClick={() => toggle(t.id)}>{t.label.toUpperCase()}</button>)}
+              </div>
+            </Section>
+            <Section className="c5" label={`Anything else · up to ${MAX_CUSTOM}`} title="Your own">
+              <div className="card stack" style={{ gap: 14 }}>
+                <form onSubmit={addMine} className="row" style={{ gap: 8 }}>
+                  <input className="input" aria-label="Add an interest" placeholder="Kenya basketball, Sony FX3, moving postcards" value={mine} onChange={(e) => setMine(e.target.value)} />
+                  <button className="btn light" aria-label="Add interest" style={{ width: 52, padding: 0, flexShrink: 0 }}><Icon name="plus" color="#0B0B0C" /></button>
+                </form>
+                {custom.length ? (
+                  <div className="chips">
+                    {custom.map((id) => <button key={id} className="chip on" aria-label={`Remove ${customLabel(id)}`} onClick={() => toggle(id)}>{customLabel(id).toUpperCase()}<Icon name="x" size={13} color="#0B0B0C" sw={2.4} /></button>)}
+                  </div>
+                ) : <p className="small" style={{ margin: 0 }}>Type a few words: a team, a camera, a director, a style. RANGE pulls the latest news on it.</p>}
+              </div>
+            </Section>
+          </div>
         )}
         {err && <p style={{ fontSize: 15, color: 'var(--orange)', margin: '0 0 16px' }}>{err}</p>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,300px),1fr))', gap: 'var(--gap)' }}>

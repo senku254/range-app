@@ -88,7 +88,7 @@ function Kit({ phase, setPhase }: { phase: number; setPhase: (n: number) => void
             {next && <div className="row" style={{ gap: 10, padding: '4px 0 14px', borderBottom: '1px solid var(--line2)' }}><span className="pill next">Next up</span><span style={{ fontSize: 16, fontWeight: 600 }}>{next.title}</span></div>}
             <div className="rows">
               {tasks?.map((t) => (
-                <button key={t.id} className="listrow" style={{ borderBottom: 0 }} onClick={() => { vibrate(15); db.ventureTasks.update(t.id!, { done: !t.done }) }} aria-pressed={t.done}>
+                <button key={t.id} className="listrow" style={{ borderBottom: 0 }} onClick={() => { vibrate(15); db.ventureTasks.update(t.id!, { done: !t.done, doneAt: t.done ? undefined : Date.now() }) }} aria-pressed={t.done}>
                   <Check on={t.done} /><span style={{ opacity: t.done ? .45 : 1, textDecoration: t.done ? 'line-through' : 'none' }}>{t.title}</span>
                 </button>
               ))}
@@ -124,7 +124,7 @@ function Parked() {
 function Ideas() {
   const ideas = useLiveQuery(() => db.captures.where('type').equals('IDEA').reverse().sortBy('createdAt'), [])
   return (
-    <Section label="From Capture" title="Ideas">
+    <Section label="From Capture" title="Ideas" action={<a href="#/ideas" className="btn sm light">Idea boards<Icon name="arrow" size={16} color="#0B0B0C" /></a>}>
       <div className="card rows" style={{ maxWidth: 760 }}>
         {ideas?.map((c) => <div key={c.id} className="row-item"><div><div className="t">{c.text || 'Voice note'}</div><div className="s">{new Date(c.createdAt).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })}</div></div></div>)}
         {!ideas?.length && <p className="empty">No ideas yet. Tap + and pick IDEA, and they land here.</p>}

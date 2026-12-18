@@ -1,7 +1,9 @@
 /*
   Reads a fixed set of news feeds for the Interests screen and returns the newest items as
   JSON. Browsers can't read most feeds directly (CORS), so this runs on Vercel. Only the
-  sources listed here are ever fetched. Responses are cached at the edge for 15 minutes.
+  sources listed here are ever fetched, plus Google News searches for the interests you add
+  yourself (the `q` parameter: a few short keyword searches, nothing else). Responses are
+  cached at the edge for 15 minutes.
 */
 
 export interface FeedItem { title: string; link: string; date: number; source: string; topic: string; image?: string }
@@ -52,40 +54,53 @@ const attr = (block: string, name: string, a: string, where?: RegExp) => {
   return ''
 }
 
-export function parseFeed(xml: string, source: string, topic: string): FeedItem[] {
+export function parseFeed(xml: string, source: string, topic: string, itemSource = false): FeedItem[] {
   const blocks = [...xml.matchAll(/<item\b[\s\S]*?<\/item>/gi)].map((m) => m[0])
   const atom = !blocks.length
   if (atom) blocks.push(...[...xml.matchAll(/<entry\b[\s\S]*?<\/entry>/gi)].map((m) => m[0]))
   const items: FeedItem[] = []
   for (const b of blocks.slice(0, 20)) {
-    const title = strip(tag(b, 'title'))
+    let title = strip(tag(b, 'title'))
+    // Google News names the publisher per story and repeats it at the end of the title.
+    const from = itemSource ? strip(tag(b, 'source')) : ''
+    if (from && title.endsWith(` - ${from}`)) title = title.slice(0, -from.length - 3)
     const link = atom ? (attr(b, 'link', 'href', /rel=["']alternate["']/) || attr(b, 'link', 'href')) : strip(tag(b, 'link')) || strip(tag(b, 'guid'))
     const when = strip(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated') || tag(b, 'dc:date'))
     const image = attr(b, 'media:thumbnail', 'url') || attr(b, 'media:content', 'url', /medium=["']image|type=["']image|\.(jpe?g|png|webp)/i)
       || attr(b, 'enclosure', 'url', /type=["']image/i) || (decode(tag(b, 'content:encoded') || tag(b, 'description') || tag(b, 'content')).match(/<img[^>]+src=["']([^"']+)["']/i)?.[1] ?? '')
     if (!title || !/^https?:\/\//.test(link)) continue
-    items.push({ title, link, date: Date.parse(when) || 0, source, topic, ...(image.startsWith('http') ? { image } : {}) })
+    items.push({ title, link, date: Date.parse(when) || 0, source: from || source, topic, ...(image.startsWith('http') ? { image } : {}) })
   }
   return items
 }
 
-async function read(src: { topic: string; name: string; url: string }) {
+/** Your own interests: up to 8 keyword searches, each a short plain phrase. */
+export const MAX_QUERIES = 8
+export const cleanQuery = (q: string) => q.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+export const newsSearch = (q: string) => ({
+  topic: q, name: 'Google News', search: true,
+  url: `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-KE&gl=KE&ceid=KE:en`,
+})
+
+async function read(src: { topic: string; name: string; url: string; search?: boolean }) {
   const res = await fetch(src.url, {
     headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RANGE personal feed reader)', Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5' },
     signal: AbortSignal.timeout(7000),
   })
   if (!res.ok) throw new Error(String(res.status))
-  return parseFeed((await res.text()).slice(0, 3_000_000), src.name, src.topic).slice(0, 10)
+  return parseFeed((await res.text()).slice(0, 3_000_000), src.name, src.topic, src.search).slice(0, src.search ? 8 : 10)
 }
 
 export async function GET(request: Request) {
-  const want = (new URL(request.url).searchParams.get('topics') ?? Object.keys(SOURCES).join(','))
+  const params = new URL(request.url).searchParams
+  const want = (params.get('topics') ?? Object.keys(SOURCES).join(','))
     .split(',').filter((t) => t in SOURCES).sort()
-  const srcs = want.flatMap((t) => SOURCES[t])
+  const queries = [...new Set(params.getAll('q').map(cleanQuery).filter(Boolean))].slice(0, MAX_QUERIES)
+  const srcs = [...want.flatMap((t) => SOURCES[t]), ...queries.map(newsSearch)]
   const results = await Promise.allSettled(srcs.map(read))
   const items: FeedItem[] = []
   const failed: string[] = []
-  results.forEach((r, i) => r.status === 'fulfilled' ? items.push(...r.value) : failed.push(srcs[i].name))
+  results.forEach((r, i) => r.status === 'fulfilled' ? items.push(...r.value) : failed.push('search' in srcs[i] ? `"${srcs[i].topic}"` : srcs[i].name))
   items.sort((a, b) => b.date - a.date)
   return Response.json({ items: items.slice(0, 120), failed, fetchedAt: Date.now() }, {
     headers: { 'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=3600' },

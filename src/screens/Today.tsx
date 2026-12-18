@@ -7,6 +7,12 @@ import { eventTime, eventsOn, refreshCalendar, refreshFeeds, DEFAULT_TOPICS, tim
 import { Check, Icon, Label, Mascot, Seg, TAG_COLOR } from '../ui/bits'
 import { Art, Pill, Tilt, useParallax } from '../ui/depth'
 import { bodyWeek, dueText, lifeDue } from '../life'
+import { addRefs, STATUS_LABEL } from '../ideas'
+import { findLinks } from '../embed'
+import { RefStrip } from './Ideas'
+import { Flame, LevelCard, useGame, XPBar } from '../ui/reward'
+import type { Game } from '../game'
+import type { Idea, IdeaItem } from '../db'
 
 interface FocusRun { startedAt: number; minutes: number; pausedLeft?: number }
 type StepState = 'next' | 'done' | 'live' | 'open' | 'later'
@@ -39,6 +45,9 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   const feed = useLiveQuery(() => getKV<FeedCache | null>('feedCache', null), [])
   const body = useLiveQuery(() => bodyWeek(now), [today])
   const life = useLiveQuery(() => lifeDue(today), [today])
+  const spot = useLiveQuery(() => db.ideas.filter((i) => i.spotlight && i.status !== 'done').toArray(), [])
+  const spotItems = useLiveQuery(() => spot?.length ? db.ideaItems.where('ideaId').anyOf(spot.map((i) => i.id!)).sortBy('order') : [], [spot?.map((i) => i.id).join()])
+  const game = useGame()
   useEffect(() => {
     refreshCalendar()
     getKV('interests', DEFAULT_TOPICS).then((t) => refreshFeeds(t))
@@ -104,10 +113,11 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   const g = (cls: string) => desktop ? cls : ''
   return (
     <div>
-      <Hero now={now} running={running} headline={headline} lock={lock ?? ''} briefing={briefing} doneCount={doneCount} nextKey={nextKey} />
+      <Hero now={now} running={running} headline={headline} lock={lock ?? ''} briefing={briefing} doneCount={doneCount} nextKey={nextKey} game={game} />
 
       <div className="page" style={{ paddingTop: 0 }}>
         <div className="grid-12 flow">
+          {spot?.map((i) => <Spotlight key={i.id} idea={i} items={(spotItems ?? []).filter((x) => x.ideaId === i.id)} today={today} />)}
           <Step n="01" title="Court" state={states.court} note={courtDone ? (court!.status === 'went' ? 'Went' : 'Rest day') : morning ? `${courtTime ?? '06:00'}` : 'Still loggable'} className={g('c5')}>
             <CourtCard status={court?.status} streak={streak} today={today} courtAll={courtAll ?? []} now={now} />
           </Step>
@@ -125,6 +135,7 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
           </Step>
           <section className={`reveal ${g('c5')}`} style={{ display: 'grid', gap: 'var(--gap)', alignContent: 'start' }}>
             {!desktop && <div className="label" style={{ marginTop: 8 }}>Also today</div>}
+            <LevelCard g={game} />
             <KitCard saved={kitSaved ?? 0} now={now} />
             <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <Tile href="#/review" art="review" title={reviewDue ? 'Review due' : 'Review'} sub={reviewDue ?? 'Week · month · quarter'} hot={!!reviewDue} />
@@ -139,6 +150,60 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   )
 }
 
+/** An idea you've spotlit: big, at the top of the day, with the next shot and a quick way to add refs. */
+function Spotlight({ idea, items, today }: { idea: Idea; items: IdeaItem[]; today: string }) {
+  const [link, setLink] = useState('')
+  const refs = items.filter((i) => i.kind === 'REF')
+  const shots = items.filter((i) => i.kind === 'SHOT')
+  const got = shots.filter((s) => s.done).length
+  const next = shots.find((s) => !s.done)
+  const addLink = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const links = findLinks(link)
+    if (!links.length) return
+    await addRefs(idea.id!, links); vibrate([20, 30, 20]); setLink('')
+  }
+  return (
+    <section className="c12 reveal" aria-label={`Spotlight: ${idea.title}`}>
+      <Tilt className="spot cut" max={3}>
+        <span className="spot-glow" />
+        <div className="grid-12" style={{ position: 'relative', alignItems: 'start' }}>
+          <div className="c7 stack" style={{ gap: 12 }}>
+            <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+              <Pill kind="next">Spotlight</Pill>
+              <span className="label">{idea.kind} · {STATUS_LABEL[idea.status]}{idea.due ? ` · ${dueText(idea.due, today)}` : ''}</span>
+            </div>
+            <a href={`#/ideas/${idea.id}`} className="serif" style={{ fontSize: 'clamp(34px,6vw,52px)', lineHeight: 1, color: 'var(--bone)' }}>{idea.title}</a>
+            {idea.brief && <p className="body" style={{ maxWidth: 560 }}>{idea.brief.split('\n')[0]}</p>}
+            {refs.length ? <a href={`#/ideas/${idea.id}`} style={{ color: 'inherit' }}><RefStrip refs={refs} max={6} /></a> : null}
+            <form onSubmit={addLink} className="row" style={{ gap: 8, maxWidth: 560 }}>
+              <input className="input" aria-label="Paste a link to the moodboard" placeholder="Paste an Instagram or Pinterest link" value={link} onChange={(e) => setLink(e.target.value)} style={{ minWidth: 0 }} />
+              <button className="btn light" aria-label="Add to moodboard" style={{ width: 52, padding: 0, flexShrink: 0 }}><Icon name="plus" color="#0B0B0C" /></button>
+            </form>
+          </div>
+          <div className="c5 stack" style={{ gap: 12 }}>
+            <div className="between" style={{ alignItems: 'flex-end' }}>
+              <span className="row" style={{ gap: 8, alignItems: 'baseline' }}><span className="dot" style={{ fontSize: 44, lineHeight: .85, color: 'var(--fluoro)' }}>{got}</span><span className="small">of {shots.length} shots</span></span>
+              <span className="small">{refs.length} refs</span>
+            </div>
+            <Seg pct={shots.length ? got / shots.length * 100 : 0} h={6} />
+            {next ? (
+              <div className="row" style={{ gap: 12, padding: '12px 0', borderTop: '1px solid var(--line2)', alignItems: 'flex-start' }}>
+                <button onClick={() => { vibrate(20); db.ideaItems.update(next.id!, { done: true, doneAt: Date.now() }) }} aria-label={`Got it: ${next.text}`} style={{ border: 0, background: 'transparent', padding: 0, marginTop: 2 }}><Check on={false} /></button>
+                <span className="stack" style={{ gap: 3, minWidth: 0 }}>
+                  <span className="label">Next shot · {next.size ?? 'MED'}</span>
+                  <span style={{ fontSize: 16, lineHeight: 1.35 }}>{next.text}</span>
+                </span>
+              </div>
+            ) : <p className="small" style={{ margin: 0 }}>{shots.length ? 'Every shot is in the bag. Time to cut it.' : 'No shot list yet. Build one on the board, or let AI draft it.'}</p>}
+            <a href={`#/ideas/${idea.id}`} className="btn primary cut stamp">Open the board<Icon name="arrow" size={18} color="#0B0B0C" sw={2.4} /></a>
+          </div>
+        </div>
+      </Tilt>
+    </section>
+  )
+}
+
 function lifeLine(life: Awaited<ReturnType<typeof lifeDue>> | undefined, today: string) {
   if (!life) return ' '
   const b = life.bills[0]
@@ -150,7 +215,7 @@ function lifeLine(life: Awaited<ReturnType<typeof lifeDue>> | undefined, today: 
 
 /* ───────────── hero ───────────── */
 
-function Hero({ now, running, headline, lock, briefing, doneCount, nextKey }: { now: Date; running: boolean; headline: string[]; lock: string; briefing: ReturnType<typeof useBriefing>; doneCount: number; nextKey: string }) {
+function Hero({ now, running, headline, lock, briefing, doneCount, nextKey, game }: { now: Date; running: boolean; headline: string[]; lock: string; briefing: ReturnType<typeof useBriefing>; doneCount: number; nextKey: string; game?: Game }) {
   const ref = useParallax<HTMLElement>()
   const nextLabel: Record<string, string> = { court: 'Log court', focus: 'Start the one thing', slate: 'Clear the slate', off: 'Off the clock' }
   const jump = () => document.getElementById(`step-${nextKey}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -172,9 +237,13 @@ function Hero({ now, running, headline, lock, briefing, doneCount, nextKey }: { 
         <div className="row" style={{ marginTop: 22, gap: 12, flexWrap: 'wrap' }}>
           <button className="btn primary cut stamp" onClick={jump}>{nextLabel[nextKey]}<Icon name="arrow" size={18} color="#0B0B0C" sw={2.4} /></button>
           <div className="stack" style={{ gap: 6 }}>
-            <span className="label">Your day · {doneCount} of 3 done</span>
+            <span className="label">Call sheet · {doneCount} of 3{doneCount === 3 ? ' · wrapped' : ' · +50 XP'}</span>
             <div className="row" style={{ gap: 4 }}>{[0, 1, 2].map((i) => <span key={i} style={{ width: 34, height: 6, background: i < doneCount ? 'var(--fluoro)' : '#2E3036' }} />)}</div>
           </div>
+          {game && <a href="#/rewards" className="stack" aria-label={`Level ${game.level}, ${game.streak} day streak`} style={{ gap: 6, color: 'inherit', minWidth: 132 }}>
+            <span className="row" style={{ gap: 8 }}><span className="label" style={{ color: 'var(--bone)' }}>LV {game.level} · {game.rank}</span><Flame size={14} color={game.todayActive ? 'var(--orange)' : '#4A4D53'} /><span className="label" style={{ color: 'var(--bone)' }}>{game.streak}</span></span>
+            <XPBar pct={game.pct} h={6} />
+          </a>}
         </div>
         <LockChip lock={lock} month={monthName(now)} />
       </div>
@@ -336,7 +405,7 @@ function Slate({ tasks, today }: { tasks: { id?: number; title: string; tag: Tag
       <div className="stack">
         {sorted.map((t) => (
           <div key={t.id} className="listrow" style={{ padding: '12px 0' }}>
-            <button onClick={() => { vibrate(15); db.tasks.update(t.id!, { done: !t.done }) }} className="row" style={{ flex: 1, border: 0, background: 'transparent', padding: 0, textAlign: 'left', gap: 14, minHeight: 32 }} aria-pressed={t.done}>
+            <button onClick={() => { vibrate(15); db.tasks.update(t.id!, { done: !t.done, doneAt: t.done ? undefined : Date.now() }) }} className="row" style={{ flex: 1, border: 0, background: 'transparent', padding: 0, textAlign: 'left', gap: 14, minHeight: 32 }} aria-pressed={t.done}>
               <Check on={t.done} />
               <span className="stack" style={{ flex: 1, gap: 3, minWidth: 0 }}>
                 <span style={{ fontSize: 16, lineHeight: 1.35, color: t.done ? 'var(--faint)' : 'var(--bone)', textDecoration: t.done ? 'line-through' : 'none' }}>{t.title}</span>
