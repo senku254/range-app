@@ -28,7 +28,8 @@ export const XP = {
   sessionBase: 15, habit: 8, sleep: 5, sleepGood: 10,
   capture: 4, captureCap: 5, saved: 20, moneyLog: 3, moneyLogCap: 5,
   errand: 8, checkin: 15, review: { week: 60, month: 120, quarter: 200 } as Record<string, number>,
-  board: 15, ref: 3, refCap: 10, shotGot: 8, wrap: 100,
+  board: 15, ref: 3, refCap: 10, shotGot: 8, wrap: 100, oneThing: 20,
+  save: 3, saveCap: 10, tried: 15,
   callSheet: 50, bonusQuest: 25,
 }
 
@@ -45,7 +46,9 @@ export const EARN_TABLE: [string, string][] = [
   ['Capture', `${XP.capture} XP · first ${XP.captureCap} a day`],
   ['Errand · check-in', `${XP.errand} XP · ${XP.checkin} XP`],
   ['Review saved', `week ${XP.review.week} · month ${XP.review.month} · quarter ${XP.review.quarter}`],
+  ['One thing marked done', `${XP.oneThing} XP`],
   ['Idea board', `new ${XP.board} · ref ${XP.ref} · shot got ${XP.shotGot} · wrapped ${XP.wrap}`],
+  ['Skill library', `save ${XP.save} · each time you try one ${XP.tried}`],
   ['Call sheet', `${XP.callSheet} XP for court + one thing + a clear slate`],
   ['Bonus calls', `${XP.bonusQuest} XP each, two new ones every day`],
 ]
@@ -70,9 +73,9 @@ export interface Earn { day: string; xp: number; what: string; at?: number }
 interface Facts {
   court?: 'went' | 'skipped'; focus: number; slateTotal: number; slateDone: number; sessions: number
   habits: number; habitCount: number; sleep?: number; captures: number; saves: number; errands: number
-  refs: number; shotsGot: number; hasBoard: boolean
+  refs: number; shotsGot: number; hasBoard: boolean; tried: number; hasLibrary: boolean
 }
-const emptyFacts = (): Facts => ({ focus: 0, slateTotal: 0, slateDone: 0, sessions: 0, habits: 0, habitCount: 0, captures: 0, saves: 0, errands: 0, refs: 0, shotsGot: 0, hasBoard: false })
+const emptyFacts = (): Facts => ({ focus: 0, slateTotal: 0, slateDone: 0, sessions: 0, habits: 0, habitCount: 0, captures: 0, saves: 0, errands: 0, refs: 0, shotsGot: 0, hasBoard: false, tried: 0, hasLibrary: false })
 
 /* ───────────── daily call sheet ───────────── */
 
@@ -87,15 +90,25 @@ const POOL: { id: string; label: string; ok: (f: Facts) => boolean; when?: (f: F
   { id: 'errand', label: 'Clear an errand', ok: (f) => f.errands > 0 },
   { id: 'refs', label: 'Add 3 refs to an idea board', ok: (f) => f.refs >= 3, when: (f) => f.hasBoard },
   { id: 'shots', label: 'Get 2 shots off a shot list', ok: (f) => f.shotsGot >= 2, when: (f) => f.hasBoard },
+  { id: 'practise', label: 'Try a skill from your library', ok: (f) => f.tried > 0, when: (f) => f.hasLibrary },
 ]
 const hash = (s: string) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0 }
-/** Two bonus calls a day, picked from the date so both devices agree and a day never changes its mind. */
+const ALWAYS = POOL.filter((q) => !q.when)
+/**
+ * Two bonus calls a day, picked from the date alone so both devices agree and adding a habit or
+ * a board never rerolls them. A pick that doesn't apply yet (habits before you have any) is
+ * swapped for an always-on call, also chosen by the date.
+ */
 function bonusFor(day: string, f: Facts) {
-  const pool = POOL.filter((q) => !q.when || q.when(f))
-  const a = hash(day) % pool.length
-  let b = hash(`${day}~`) % (pool.length - 1)
+  const a = hash(day) % POOL.length
+  let b = hash(`${day}~`) % (POOL.length - 1)
   if (b >= a) b++
-  return [pool[a], pool[b]]
+  const picks = [POOL[a], POOL[b]]
+  return picks.map((q, i) => {
+    if (!q.when || q.when(f)) return q
+    const others = ALWAYS.filter((x) => !picks.includes(x))
+    return others[hash(`${day}#${i}`) % others.length]
+  })
 }
 function questsFor(day: string, f: Facts): Quest[] {
   return [
@@ -123,11 +136,12 @@ const dayOf = (t: number) => ymd(new Date(t))
 
 export async function gameState(now = new Date()): Promise<Game> {
   const today = ymd(now)
-  const [court, focus, tasks, vtasks, training, habits, habitDays, sleep, captures, money, errands, people, reviews, ideas, items] = await Promise.all([
+  const [court, focus, tasks, vtasks, training, habits, habitDays, sleep, captures, money, errands, people, reviews, ideas, items, saves, doneLog] = await Promise.all([
     db.court.toArray(), db.focus.toArray(), db.tasks.toArray(), db.ventureTasks.toArray(), db.training.toArray(),
     db.habits.toArray(), db.habitDays.toArray(), db.sleep.toArray(), db.captures.toArray(), db.money.toArray(),
     db.errands.toArray(), db.people.toArray(), db.kv.where('key').startsWith('review:').toArray(),
-    db.ideas.toArray(), db.ideaItems.toArray(),
+    db.ideas.toArray(), db.ideaItems.toArray(), db.saves.toArray(),
+    db.kv.get('focusDoneLog').then((r) => (r?.value as { title: string; at: number }[] | undefined) ?? []),
   ])
 
   const earns: Earn[] = []
@@ -145,11 +159,14 @@ export async function gameState(now = new Date()): Promise<Game> {
     const d = dayOf(s.startedAt); F(d).focus++
     earn(d, Math.max(10, XP.focusPer30 * s.minutes / 30), `Focus · ${s.minutes} min`, s.startedAt)
   }
+  // A task belongs to the slate of the day it was finished. Unfinished ones carry over, so they
+  // count against today's slate only, the same way Today shows them. Finishing a late task
+  // never clears a past day's call sheet.
   for (const t of tasks) {
-    F(t.date).slateTotal++
-    if (!t.done) continue
-    F(t.date).slateDone++
-    earn(t.doneAt ? dayOf(t.doneAt) : t.date, XP.task, `Slate · ${t.title}`, t.doneAt)
+    if (!t.done) { if (t.date <= today) F(today).slateTotal++; continue }
+    const d = t.doneAt ? dayOf(t.doneAt) : t.date
+    F(d).slateTotal++; F(d).slateDone++
+    earn(d, XP.task, `Slate · ${t.title}`, t.doneAt)
   }
   for (const t of vtasks) if (t.done && t.doneAt) earn(dayOf(t.doneAt), XP.ventureStep, `RANGE Kit · ${t.title}`, t.doneAt)
   for (const s of training) {
@@ -174,7 +191,10 @@ export async function gameState(now = new Date()): Promise<Game> {
     else if (capped(m.date, 'money', XP.moneyLogCap)) earn(m.date, XP.moneyLog, `Logged money ${m.kind}`, m.createdAt)
   }
   for (const e of errands) if (e.done && e.doneAt) { const d = dayOf(e.doneAt); F(d).errands++; earn(d, XP.errand, `Errand · ${e.title}`, e.doneAt) }
-  for (const p of people) if (p.last >= dayOf(p.createdAt)) earn(p.last, XP.checkin, `Checked in with ${p.name}`)
+  for (const p of people) {
+    const dates = p.log ?? (p.last >= dayOf(p.createdAt) ? [p.last] : [])
+    for (const d of new Set(dates)) earn(d, XP.checkin, `Checked in with ${p.name}`)
+  }
   for (const r of reviews) {
     const v = r.value as Record<string, string> | undefined
     const period = r.key.split(':')[1]
@@ -189,6 +209,13 @@ export async function gameState(now = new Date()): Promise<Game> {
     if (it.kind === 'REF') { F(d).refs++; if (capped(d, 'ref', XP.refCap)) earn(d, XP.ref, 'Moodboard ref', it.createdAt) }
     if (it.kind === 'SHOT' && it.done && it.doneAt) { const g = dayOf(it.doneAt); F(g).shotsGot++; earn(g, XP.shotGot, `Shot got · ${it.text}`, it.doneAt) }
   }
+  for (const sv of saves) {
+    const d = dayOf(sv.createdAt)
+    if (capped(d, 'save', XP.saveCap)) earn(d, XP.save, 'Saved to the skill library', sv.createdAt)
+    for (const t of sv.tried) { const g = dayOf(t); F(g).tried++; earn(g, XP.tried, `Tried · ${sv.title || sv.note || 'a saved skill'}`, t) }
+  }
+  for (const d of doneLog) { const day = dayOf(d.at); F(day).focus++; earn(day, XP.oneThing, `One thing done · ${d.title}`, d.at) }
+  const firstSave = saves.length ? dayOf(Math.min(...saves.map((x) => x.createdAt))) : null
   const firstBoard = ideas.length ? dayOf(Math.min(...ideas.map((i) => i.createdAt))) : null
   const habitFrom = habits.length ? habits.map((h) => dayOf(h.createdAt)).sort() : []
 
@@ -203,6 +230,7 @@ export async function gameState(now = new Date()): Promise<Game> {
     const f = F(day)
     f.habitCount = habitFrom.filter((h) => h <= day).length
     f.hasBoard = !!firstBoard && firstBoard <= day
+    f.hasLibrary = !!firstSave && firstSave <= day
     const quests = questsFor(day, f)
     let raw = byDay.get(day) ?? 0
     const sheet = quests.filter((q) => q.core).every((q) => q.done)
@@ -240,7 +268,16 @@ export async function gameState(now = new Date()): Promise<Game> {
     for (const t of training) wk.set(monday(t.date), (wk.get(monday(t.date)) ?? 0) + 1)
     return [...wk.values()].filter((n) => n >= 5).length
   })()
-  const rested = (() => { let run = 0, top = 0; for (const n of [...sleep].sort((a, b) => a.date.localeCompare(b.date))) { run = n.hours >= 7 ? run + 1 : 0; top = Math.max(top, run) } return top })()
+  const rested = (() => {
+    // Nights in a row: a gap in the log breaks the run like a short night does.
+    let run = 0, top = 0, prev = ''
+    for (const n of [...sleep].sort((a, b) => a.date.localeCompare(b.date))) {
+      const follows = prev && ymd(addDays(new Date(`${prev}T12:00:00`), 1)) === n.date
+      run = n.hours >= 7 ? (follows ? run + 1 : 1) : 0
+      prev = n.date; top = Math.max(top, run)
+    }
+    return top
+  })()
   const b = (id: string, name: string, how: string, have: number, need: number): Badge => ({ id, name, how, got: have >= need, progress: have >= need ? undefined : `${have} of ${need}` })
   const badges: Badge[] = [
     b('first', 'First light', 'Earn your first XP', total > 0 ? 1 : 0, 1),
@@ -257,6 +294,7 @@ export async function gameState(now = new Date()): Promise<Game> {
     b('board', 'Spark', 'Start your first idea board', ideas.length, 1),
     b('shots25', 'Shot caller', 'Get 25 shots off your lists', shotsGot, 25),
     b('wrap', 'Delivered', 'Wrap an idea board', wraps, 1),
+    b('library', 'Student of the game', 'Try 10 skills from your library', saves.reduce((a, x) => a + x.tried.length, 0), 10),
     b('save10', 'Kit builder', 'Save toward a goal 10 times', money.filter((m) => m.kind === 'saved').length, 10),
     b('lv10', 'Grip', 'Reach level 10', lv.level, 10),
     b('lv25', 'Camera op', 'Reach level 25', lv.level, 25),

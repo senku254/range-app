@@ -4,6 +4,8 @@ import { vibrate, ymd } from '../lib'
 import { Icon } from '../ui/bits'
 import { transcribe, aiErrorText } from '../ai'
 import { createIdea, ideaFromText } from '../ideas'
+import { findLinks } from '../embed'
+import { saveLink } from '../skills'
 
 const TYPES: CaptureType[] = ['IDEA', 'TASK', 'SHOT', 'POSTER', 'MONEY', 'NOTE']
 const RULES: [RegExp, CaptureType, string][] = [
@@ -27,6 +29,10 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [heard, setHeard] = useState(false)
   const [spot, setSpot] = useState(false)
+  const links = findLinks(text)
+  const learnish = /tutorial|tips?\b|how to|drill|resolve|photoshop|lightroom|premiere|settings|lesson|trick/i.test(text)
+  const [lib, setLib] = useState<boolean | null>(null)
+  const toLibrary = links.length > 0 && !(type === 'IDEA' && spot) && (lib ?? learnish)
   const chunks = useRef<Blob[]>([])
   const started = useRef(0)
   const pending = useRef<Promise<string> | null>(null)
@@ -71,8 +77,16 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
     const isTask = type === 'TASK'
     const id = await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask, filedTo: isTask ? 'Slate' : undefined })
     // Saved before the transcript came back: let it land on the capture when it arrives.
-    if (audio && busy && pending.current) pending.current.then((t) => { if (t) db.captures.update(id, { text: text.trim() ? `${text.trim()}\n${t}` : t }) }).catch(() => {})
-    if (type === 'IDEA' && spot) await createIdea({ ...ideaFromText(text.trim() || 'Voice idea'), spotlight: true, captureId: id })
+    if (audio && busy && pending.current) pending.current.then(async (t) => {
+      if (!t) return
+      const full = text.trim() ? `${text.trim()}\n${t}` : t
+      await db.captures.update(id, { text: full })
+      // A board made from the voice note gets the spoken words too, unless you've renamed it since.
+      const board = boardId ? await db.ideas.get(boardId) : undefined
+      if (board && board.title === 'Voice idea') { const { title, brief } = ideaFromText(full); await db.ideas.update(boardId!, { title, brief: board.brief || brief }) }
+    }).catch(() => {})
+    if (toLibrary) { const note = links.reduce((t, l) => t.replace(l, ''), text).trim(); for (const l of links) await saveLink(l, note) }
+    const boardId = type === 'IDEA' && spot ? await createIdea({ ...ideaFromText(text.trim() || 'Voice idea'), spotlight: true, captureId: id }) : undefined
     if (isTask && text.trim()) await db.tasks.add({ title: text.trim(), tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() })
     vibrate([30, 40, 30]); onClose()
   }
@@ -107,6 +121,15 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
             <span className="stack" style={{ gap: 2 }}>
               <span style={{ fontSize: 16, fontWeight: 650, color: spot ? 'var(--fluoro)' : 'var(--bone)' }}>Spotlight on Today</span>
               <span className="small">Opens an idea board for it, pinned to the top of Today. Links you paste go on its moodboard.</span>
+            </span>
+          </button>
+        )}
+        {links.length > 0 && !(type === 'IDEA' && spot) && (
+          <button type="button" onClick={() => setLib(!toLibrary)} aria-pressed={toLibrary} className="row" style={{ gap: 14, padding: '12px 14px', border: `1.5px solid ${toLibrary ? 'var(--ochre)' : 'var(--line)'}`, background: toLibrary ? 'rgba(221,190,148,.08)' : 'transparent', textAlign: 'left' }}>
+            <span className={`check${toLibrary ? ' on' : ''}`} style={toLibrary ? { background: 'var(--ochre)', borderColor: 'var(--ochre)' } : undefined}>{toLibrary && <Icon name="check" size={14} color="#0B0B0C" sw={3} />}</span>
+            <span className="stack" style={{ gap: 2 }}>
+              <span style={{ fontSize: 16, fontWeight: 650, color: toLibrary ? 'var(--ochre)' : 'var(--bone)' }}>Save the link to the skill library</span>
+              <span className="small">A tutorial or tip? RANGE tags the skill and suggests it before shoots, edits and court.</span>
             </span>
           </button>
         )}

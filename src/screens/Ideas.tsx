@@ -3,9 +3,11 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Idea, type IdeaItem, type IdeaKind, type ShotSize } from '../db'
 import { vibrate, ymd } from '../lib'
 import { dueText } from '../life'
-import { aiErrorText, draftShots } from '../ai'
-import { findLinks, LABEL, parseEmbed, type Embed } from '../embed'
-import { addRefs, createIdea, deleteIdea, ideaFromText, KINDS, parseShotLines, SIZES, STATUS_LABEL, STATUSES } from '../ideas'
+import { aiErrorText, draftShots, shootPrep } from '../ai'
+import { ideaContext, SKILL_LABEL } from '../skills'
+import { SuggestList, useSuggest } from './Skills'
+import { findLinks, LABEL, parseEmbed, resolveShort, type Embed } from '../embed'
+import { addRefs, createIdea, deleteIdea, ideaFromText, KINDS, nextOrder, parseShotLines, SIZES, STATUS_LABEL, STATUSES } from '../ideas'
 import { Check, Icon, Seg } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs, Section, useToast } from '../ui/layout'
@@ -151,21 +153,22 @@ export function RefStrip({ refs, max = 6 }: { refs: IdeaItem[]; max?: number }) 
 
 /* ───────────── one board ───────────── */
 
-type Tab = 'mood' | 'shots' | 'brief'
+type Tab = 'mood' | 'shots' | 'prep' | 'brief'
 
 function Board({ id }: { id: number }) {
-  const idea = useLiveQuery(() => db.ideas.get(id), [id])
+  // null = not found (undefined only while loading)
+  const idea = useLiveQuery(async () => (await db.ideas.get(id)) ?? null, [id])
   const items = useLiveQuery(() => db.ideaItems.where('ideaId').equals(id).sortBy('order'), [id])
   const [tab, setTab] = useState<Tab>('mood')
   const [toast, show] = useToast()
   if (idea === undefined) return <div className="page" />
-  if (idea === null || !idea) return <div className="page"><p className="empty">That board isn't here any more. <a href="#/ideas">All ideas</a></p></div>
+  if (idea === null) return <div className="page"><p className="empty">That board isn't here any more. <a href="#/ideas">All ideas</a></p></div>
   const refs = (items ?? []).filter((i) => i.kind === 'REF')
   const shots = (items ?? []).filter((i) => i.kind === 'SHOT')
   const got = shots.filter((s) => s.done).length
   const setStatus = (s: Idea['status']) => { vibrate(15); db.ideas.update(id, { status: s, doneAt: s === 'done' ? Date.now() : undefined, ...(s === 'done' ? { spotlight: false } : {}) }) }
   const spot = () => { vibrate(20); db.ideas.update(id, { spotlight: !idea.spotlight }); show(idea.spotlight ? 'Off Today' : 'Spotlit on Today') }
-  const tabs = [['mood', `Moodboard · ${refs.length}`], ['shots', `Shot list · ${got}/${shots.length}`], ['brief', 'Brief']] as const
+  const tabs = [['mood', `Moodboard · ${refs.length}`], ['shots', `Shot list · ${got}/${shots.length}`], ['prep', idea.status === 'edit' ? 'Edit prep' : 'Shoot prep'], ['brief', 'Brief']] as const
   return (
     <>
       <PageHero art="notebook" outline={idea.kind} kicker={<><a href="#/ideas" style={{ color: 'var(--muted)' }}>Ideas</a> · {idea.kind.toLowerCase()} · {STATUS_LABEL[idea.status]}{idea.due ? ` · ${dueText(idea.due).toLowerCase()}` : ''}</>}
@@ -185,6 +188,7 @@ function Board({ id }: { id: number }) {
         </div>
         {tab === 'mood' && <Moodboard id={id} refs={refs} />}
         {tab === 'shots' && <ShotList idea={idea} shots={shots} refs={refs} />}
+        {tab === 'prep' && <Prep idea={idea} refs={refs} shots={shots} />}
         {tab === 'brief' && <Brief idea={idea} />}
       </div>
       {toast}
@@ -230,11 +234,20 @@ function RefCard({ r }: { r: IdeaItem }) {
   const e = parseEmbed(r.url ?? '')
   const [online, setOnline] = useState(navigator.onLine)
   const [note, setNote] = useState(r.text)
+  const [stuck, setStuck] = useState(false)
   useEffect(() => { const f = () => setOnline(navigator.onLine); addEventListener('online', f); addEventListener('offline', f); return () => { removeEventListener('online', f); removeEventListener('offline', f) } }, [])
+  // A pin.it link that wasn't followed when it was added (offline, or Pinterest was slow): try again.
+  const short = !!e?.short
+  useEffect(() => {
+    if (!short || !online || !r.url) return
+    let live = true
+    resolveShort(r.url).then((full) => { if (!live) return; if (full) db.ideaItems.update(r.id!, { url: full }); else setStuck(true) })
+    return () => { live = false }
+  }, [short, online, r.url, r.id])
   if (!e) return null
   return (
     <div className="embed cut">
-      <EmbedBody e={e} online={online} />
+      <EmbedBody e={e} online={online} stuck={stuck} />
       <div className="cap">
         <input aria-label="Note on this reference" value={note} onChange={(ev) => setNote(ev.target.value)} onBlur={() => note !== r.text && db.ideaItems.update(r.id!, { text: note.trim() })}
           placeholder={`${e.label} · add a note`} style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, fontSize: 14, color: 'var(--bone)', outline: 'none' }} />
@@ -245,14 +258,14 @@ function RefCard({ r }: { r: IdeaItem }) {
   )
 }
 
-function EmbedBody({ e, online }: { e: Embed; online: boolean }) {
+function EmbedBody({ e, online, stuck }: { e: Embed; online: boolean; stuck?: boolean }) {
   if (e.platform === 'image') return <img src={e.url} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: '100%', display: 'block' }} />
   if (e.src && online) return <Frame e={e} />
   const cls = ({ instagram: 'ig', pinterest: 'pin', youtube: 'yt', tiktok: 'tt' } as Record<string, string>)[e.platform] ?? ''
   return (
     <a href={e.url} target="_blank" rel="noopener noreferrer" className={`refthumb ${cls}`} style={{ width: '100%', height: 180, border: 0 }}>
       {e.thumb && <img src={e.thumb} alt="" referrerPolicy="no-referrer" />}
-      <b style={{ fontSize: 13 }}>{e.label}{!online && e.src ? ' · plays when online' : e.short ? ' · opening…' : ' · tap to open'}</b>
+      <b style={{ fontSize: 13 }}>{e.label}{!online && e.src ? ' · plays when online' : e.short && online && !stuck ? ' · opening…' : ' · tap to open'}</b>
     </a>
   )
 }
@@ -285,7 +298,7 @@ function ShotList({ idea, shots, refs }: { idea: Idea; shots: IdeaItem[]; refs: 
   const [err, setErr] = useState('')
   const got = shots.filter((s) => s.done).length
   const add = async (lines: { size: ShotSize; text: string }[]) => {
-    const base = shots.length
+    const base = await nextOrder(idea.id!)
     await db.ideaItems.bulkAdd(lines.map((l, i) => ({ ideaId: idea.id!, kind: 'SHOT' as const, text: l.text, size: l.size, done: false, order: base + i, createdAt: Date.now() })))
   }
   const submit = (e: React.FormEvent) => {
@@ -348,6 +361,67 @@ function ShotList({ idea, shots, refs }: { idea: Idea; shots: IdeaItem[]; refs: 
           <button className="btn" onClick={ai} disabled={busy}><Icon name="spark" size={16} color="var(--ochre)" />{busy ? 'Drafting shots…' : 'Draft shots with AI'}</button>
           {err && <div style={{ color: 'var(--orange)', fontSize: 14 }}>{err}</div>}
         </div>
+      </section>
+    </div>
+  )
+}
+
+/** Before the shoot (or the edit): what to practise from your saves, and an AI prep sheet. */
+function Prep({ idea, refs, shots }: { idea: Idea; refs: IdeaItem[]; shots: IdeaItem[] }) {
+  const ctx = ideaContext(idea)
+  const related = useSuggest(ctx, 6, idea.id)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const proposed = parseShotLines(idea.prep?.split(/^SHOTS\s*$/m)[1] ?? '')
+  const [added, setAdded] = useState(false)
+  const make = async () => {
+    setBusy(true); setErr(''); setAdded(false)
+    try {
+      const list = related ?? []
+      const text = await shootPrep(idea,
+        refs.map((r) => [parseEmbed(r.url ?? '')?.label, r.title, r.text].filter(Boolean).join(': ')),
+        list.map((s) => [s.title, s.tip, s.note && s.note !== s.title ? s.note : ''].filter(Boolean).join(' · ')),
+        shots.map((s) => s.text))
+      // Swap [n] for the saved item's name so the sheet still reads right after the library changes.
+      const named = text.replace(/\[(\d+)\]/g, (m, n) => { const s = list[Number(n) - 1]; return s ? `“${s.title.length > 60 ? `${s.title.slice(0, 57)}…` : s.title}”` : m })
+      await db.ideas.update(idea.id!, { prep: named.trim() })
+    } catch (e) { setErr(aiErrorText(e)) } finally { setBusy(false) }
+  }
+  const addShots = async () => {
+    const base = await nextOrder(idea.id!)
+    await db.ideaItems.bulkAdd(proposed.map((l, i) => ({ ideaId: idea.id!, kind: 'SHOT' as const, text: l.text, size: l.size, done: false, order: base + i, createdAt: Date.now() })))
+    vibrate([20, 30, 20]); setAdded(true)
+  }
+  const body = idea.prep?.split(/^SHOTS\s*$/m)[0] ?? ''
+  return (
+    <div className="grid-12">
+      <section className="c7 stack" style={{ gap: 'var(--gap)' }}>
+        <div className="card stack" style={{ gap: 12 }}>
+          <div className="between"><span className="label">{idea.status === 'edit' ? 'Edit prep sheet' : 'Shoot prep sheet'}</span>{idea.prep && <button className="textbtn quiet" onClick={make} disabled={busy}>{busy ? 'Writing…' : 'Redo'}</button>}</div>
+          {idea.prep ? (
+            <>
+              <div style={{ whiteSpace: 'pre-wrap', fontSize: 16, lineHeight: 1.55, color: 'var(--muted)' }}>{body.split('\n').map((l, i) => /^(BRIEF|PRACTISE FIRST)\s*$/.test(l) ? <div key={i} className="label" style={{ color: 'var(--fluoro)', marginTop: i ? 14 : 0 }}>{l}</div> : <div key={i}>{l}</div>)}</div>
+              {!!proposed.length && (
+                <div className="stack" style={{ gap: 6 }}>
+                  <div className="label" style={{ color: 'var(--fluoro)', marginTop: 8 }}>Suggested shots</div>
+                  {proposed.map((p, i) => <div key={i} className="row" style={{ gap: 10, fontSize: 15 }}><span className="sizechip">{p.size}</span><span>{p.text}</span></div>)}
+                  <button className="btn light" style={{ marginTop: 8 }} onClick={addShots} disabled={added}><Icon name="plus" size={16} color="#0B0B0C" />{added ? 'Added to the shot list' : `Add ${proposed.length} to the shot list`}</button>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="body">RANGE reads this idea, its moodboard and the saves in your skill library that match it, then writes the brief, what to practise first (pointing at your own saves) and shots to add.</p>
+              <button className="btn primary stamp" onClick={make} disabled={busy}><Icon name="spark" size={16} color="#0B0B0C" />{busy ? 'Writing your prep sheet…' : `Brief me for the ${idea.status === 'edit' ? 'edit' : 'shoot'}`}</button>
+            </>
+          )}
+          {err && <div style={{ color: 'var(--orange)', fontSize: 14 }}>{err}</div>}
+        </div>
+      </section>
+      <section className="c5 card" style={{ alignSelf: 'start' }}>
+        <div className="label">From your saves and other boards · {ctx.skills.map((k) => SKILL_LABEL[k]).filter(Boolean).slice(0, 3).join(', ') || 'by words'}</div>
+        <div style={{ marginTop: 6 }}><SuggestList items={related} empty="Nothing in your library matches this yet. Save tutorials in Studio › Skills, or share them to RANGE from Instagram or TikTok." /></div>
+        <a href="#/studio/skills" className="btn sm" style={{ marginTop: 14 }}>Skill library<Icon name="arrow" size={16} /></a>
       </section>
     </div>
   )
