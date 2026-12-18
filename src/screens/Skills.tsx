@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Save } from '../db'
 import { vibrate } from '../lib'
@@ -68,10 +68,11 @@ function AddSave() {
             if (!f) return
             if (f.size > MAX_FILE_MB * 1048576) { setMsg(`That file is over ${MAX_FILE_MB} MB.`); return }
             const note = text.replace(/https?:\/\/\S+/g, '').trim()
-            const id = await saveFile(f, note, skills.length ? skills : undefined)
+            let id: number
+            try { id = await saveFile(f, note, skills.length ? skills : undefined) } catch { setMsg("There isn't room on this device for that file. Free some space or upload a shorter clip."); return }
             setText(''); setSkills([]); setMsg('Uploaded. Reading the sound and the picture for a transcript and the lesson…')
-            const err = await learn(id, { file: f })
-            setMsg(err ?? 'Done. The transcript and the lesson are on the card below.')
+            const r = await learn(id, { file: f })
+            setMsg(r.error ?? `Done. The transcript and the lesson are on the card below.${r.note ? ` ${r.note}` : ''}`)
           }} />
         </label>
       </div>
@@ -101,11 +102,11 @@ function SaveCard({ s }: { s: Save }) {
         </div>
       )}
       {media && (play || !e)
-        ? <video src={media} controls playsInline poster={s.thumb} style={{ width: '100%', maxHeight: 520, display: 'block', background: '#000' }} />
+        ? <video src={media} controls playsInline poster={s.poster ?? s.thumb} style={{ width: '100%', maxHeight: 520, display: 'block', background: '#000' }} />
         : (play || l.listening) && e?.src && navigator.onLine
         ? <iframe src={e.src} title={e.label} height={e.height} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen style={{ width: '100%', border: 0, display: 'block', background: '#101012' }} />
         : <button onClick={() => e?.src || media ? setPlay(true) : s.url && window.open(s.url, '_blank', 'noopener')} className={`refthumb ${e ? TILE[e.platform] ?? '' : ''}`} style={{ width: '100%', height: 150, border: 0, cursor: 'pointer' }} aria-label={e?.src || media ? 'Play here' : 'Open'}>
-            {s.thumb && <img src={s.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
+            {(s.thumb || s.poster) && <img src={s.thumb || s.poster} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
             <b style={{ fontSize: 12 }}>{e ? LABEL[e.platform] : 'VIDEO'}{s.author ? ` · ${s.author}` : ''} · {e?.src || media ? 'play here' : 'open'}</b>
           </button>}
       <div style={{ padding: 'var(--card-pad)', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
@@ -119,7 +120,7 @@ function SaveCard({ s }: { s: Save }) {
         {edit ? (
           <div className="stack" style={{ gap: 8 }}>
             <input className="input" autoFocus value={note} onChange={(ev) => setNote(ev.target.value)} aria-label="Your note" placeholder="Why you saved it" />
-            <div className="chips" style={{ gap: 6 }}>{SKILLS.map((k) => <button type="button" key={k.id} className={`chip${s.skills.includes(k.id) ? ' on' : ''}`} style={{ height: 32, padding: '0 10px', fontSize: 11 }} onClick={() => db.saves.update(s.id!, { skills: s.skills.includes(k.id) ? s.skills.filter((x) => x !== k.id) : [...s.skills, k.id] })}>{k.label.toUpperCase()}</button>)}</div>
+            <div className="chips" style={{ gap: 6 }}>{SKILLS.map((k) => <button type="button" key={k.id} className={`chip${s.skills.includes(k.id) ? ' on' : ''}`} style={{ height: 32, padding: '0 10px', fontSize: 11 }} onClick={() => db.saves.update(s.id!, { skills: s.skills.includes(k.id) ? s.skills.filter((x) => x !== k.id) : [...s.skills, k.id], autoSkills: s.autoSkills?.filter((x) => x !== k.id) })}>{k.label.toUpperCase()}</button>)}</div>
             <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setEdit(false); if (note !== s.note) db.saves.update(s.id!, { note: note.trim() }) }}>Done</button>
           </div>
         ) : <button className="textbtn quiet" style={{ alignSelf: 'flex-start', textAlign: 'left' }} onClick={() => setEdit(true)}>{s.note && s.title ? `Note: ${s.note}` : s.note ? 'Edit note or skills' : 'Add a note on why you saved it'}</button>}
@@ -130,7 +131,7 @@ function SaveCard({ s }: { s: Save }) {
               <Icon name="plus" size={15} />{s.media ? 'Replace the file' : 'Upload the video'}
               <input type="file" accept="video/*,audio/*" hidden disabled={l.busy} onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) l.upload(f) }} />
             </label>
-            {s.media && !l.busy && <button className="btn sm" onClick={() => l.run({ file: s.media })}>{s.transcript !== undefined ? 'Read it again' : 'Transcribe'}</button>}
+            {s.media && !l.busy && <button className="btn sm" onClick={() => l.transcribe({ file: s.media })}>{s.transcript !== undefined ? 'Read it again' : 'Transcribe'}</button>}
           </div>
         )}
         {l.status && <div className="small" style={{ color: l.error ? 'var(--orange)' : 'var(--ochre)' }}>{l.status}</div>}
@@ -158,39 +159,63 @@ function useLearn(s: Save) {
   const [error, setError] = useState(false)
   const [rec, setRec] = useState<Recording | null>(null)
   const [secs, setSecs] = useState(0)
+  // Refs, not state, guard against double taps: they change before React re-renders.
+  const recRef = useRef<Recording | null>(null)
+  const working = useRef(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false; recRef.current?.cancel(); recRef.current = null }
+  }, [])
   useEffect(() => {
     if (!rec) return
     const t0 = Date.now()
     const t = setInterval(() => { const n = Math.round((Date.now() - t0) / 1000); setSecs(n); if (n >= MAX_AUDIO_SEC) stop() }, 500)
     return () => clearInterval(t)
   }, [rec]) // eslint-disable-line
+  const say = (text: string, err = false) => { setError(err); setStatus(text) }
   const run = async (from: { file?: Blob; recording?: Blob }) => {
-    setBusy(true); setError(false)
-    setStatus(from.file ? 'Reading the sound and the picture, then writing the transcript and the lesson…' : 'Writing the transcript and the lesson…')
-    const err = await learn(s.id!, from)
-    setBusy(false); setError(!!err); setStatus(err ?? 'Done. The transcript and the lesson now shape your suggestions and prep sheets.')
-    if (!err) vibrate([20, 30, 20])
+    working.current = true; setBusy(true)
+    say(from.file ? 'Reading the sound and the picture, then writing the transcript and the lesson…' : 'Writing the transcript and the lesson…')
+    const r = await learn(s.id!, from)
+    working.current = false; setBusy(false)
+    if (r.error) return say(r.error, true)
+    say(`Done. The transcript and the lesson now shape your suggestions and prep sheets.${r.note ? ` ${r.note}` : ''}`)
+    vibrate([20, 30, 20])
   }
+  const transcribe = (from: { file?: Blob }) => { if (!working.current && !recRef.current) run(from) }
   const upload = async (f: File) => {
-    if (f.size > MAX_FILE_MB * 1048576) { setError(true); setStatus(`That file is over ${MAX_FILE_MB} MB. Trim it or upload a shorter clip.`); return }
-    await db.saves.update(s.id!, { media: f, mediaName: f.name })
+    if (working.current || recRef.current) return
+    if (f.size > MAX_FILE_MB * 1048576) return say(`That file is over ${MAX_FILE_MB} MB. Trim it or upload a shorter clip.`, true)
+    working.current = true
+    try { await db.saves.update(s.id!, { media: f, mediaName: f.name }) } catch {
+      working.current = false
+      return say("There isn't room on this device for that file. Free some space or upload a shorter clip.", true)
+    }
     run({ file: f })
   }
   const listen = async () => {
-    setError(false); setStatus('')
-    try { const r = await startRecording(true); setSecs(0); setRec(r) } catch { setError(true); setStatus("Couldn't use the microphone. Allow it in the browser's site settings.") }
+    if (working.current || recRef.current) return
+    working.current = true; setBusy(true); say('')
+    try {
+      const r = await startRecording(true)
+      if (!alive.current) { r.cancel(); return }
+      recRef.current = r; setSecs(0); setRec(r)
+    } catch { say("Couldn't use the microphone. Allow it in the browser's site settings.", true) }
+    finally { working.current = false; setBusy(false) }
   }
   const stop = async () => {
-    if (!rec) return
-    const r = rec; setRec(null)
+    const r = recRef.current
+    if (!r) return
+    recRef.current = null; setRec(null)
+    working.current = true; setBusy(true)
     const blob = await r.stop()
-    if (blob.size < 2000) { setError(true); setStatus('Nothing was recorded. Play the video while RANGE listens.'); return }
+    if (blob.size < 2000) { working.current = false; setBusy(false); return say('Nothing was recorded. Play the video while RANGE listens.', true) }
     run({ recording: blob })
   }
-  const cancel = () => { rec?.cancel(); setRec(null) }
-  useEffect(() => () => rec?.cancel(), [rec])
+  const cancel = () => { recRef.current?.cancel(); recRef.current = null; setRec(null) }
   const clock = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`
-  return { busy, status, error, listening: !!rec, source: rec?.source, clock, listen, stop, upload, run, cancel }
+  return { busy, status, error, listening: !!rec, source: rec?.source, clock, listen, stop, upload, transcribe, cancel }
 }
 
 /** A compact list of suggestions, used on Today, boards, Body and Studio. */

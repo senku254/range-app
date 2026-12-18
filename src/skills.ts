@@ -150,7 +150,8 @@ export async function todayContexts(): Promise<Context[]> {
 export async function practiseToday(limit = 2): Promise<Suggestion[]> {
   const picked: Suggestion[] = []
   for (const ctx of await todayContexts()) {
-    const s = (await suggest(ctx, 3)).find((x) => !picked.some((p) => p.url === x.url))
+    // The same item, or the same link saved twice. Uploaded videos have no link, so they go by id.
+    const s = (await suggest(ctx, 3)).find((x) => !picked.some((p) => (p.kind === x.kind && p.id === x.id) || (!!x.url && p.url === x.url)))
     if (s) picked.push(s)
     if (picked.length >= limit) break
   }
@@ -167,30 +168,42 @@ export async function saveFile(file: File, note = '', skills?: string[]) {
 
 /**
  * Transcript, lesson, tip and skills for a save: from an uploaded file (sound + stills) or from a
- * recording made while the embed played. Returns an error message, or null when it worked.
+ * recording made while the embed played. Returns `error` when it didn't work, and `note` when it
+ * worked with a catch (no sound in the file, or only the first five minutes heard).
  */
-export async function learn(id: number, from: { file?: Blob; recording?: Blob }): Promise<string | null> {
+export async function learn(id: number, from: { file?: Blob; recording?: Blob }): Promise<{ error?: string; note?: string }> {
   const s = await db.saves.get(id)
-  if (!s) return 'That save is gone.'
+  if (!s) return { error: 'That save is gone.' }
   const { learnFromMedia, aiErrorText } = await import('./ai')
-  const { extractAudio, grabFrames } = await import('./listen')
+  const { extractAudio, grabFrames, MAX_DECODE_SEC, MAX_AUDIO_SEC } = await import('./listen')
   try {
     let audio = from.recording, frames: string[] = [], truncatedAt: number | undefined, poster: string | undefined
+    let note: string | undefined
     if (from.file) {
-      const [a, f] = await Promise.all([extractAudio(from.file), from.file.type.startsWith('video') ? grabFrames(from.file) : Promise.resolve({ frames: [] as string[], poster: undefined })])
-      if (!a && !f.frames.length) return "Couldn't read that file. Try an MP4 or MOV straight from your phone's gallery."
-      audio = a?.wav; frames = f.frames; poster = f.poster
-      if (a?.truncated) truncatedAt = 300
+      const isVideo = from.file.type.startsWith('video')
+      const a = await extractAudio(from.file)
+      if (!a.ok && a.why === 'long') return { error: `That file runs ${Math.round((a.seconds ?? 0) / 60)} minutes. RANGE reads files up to ${MAX_DECODE_SEC / 60} minutes on the phone, so trim it to the part you want in your gallery, then upload it again.` }
+      const f = isVideo ? await grabFrames(from.file) : { frames: [] as string[], poster: undefined }
+      if (!a.ok && !f.frames.length) return { error: "Couldn't read that file. Try an MP4 or MOV straight from your phone's gallery." }
+      frames = f.frames; poster = f.poster
+      if (a.ok) {
+        audio = a.wav
+        if (a.truncated) { truncatedAt = MAX_AUDIO_SEC; note = `It's a long one, so the transcript covers the first ${MAX_AUDIO_SEC / 60} minutes.` }
+      } else note = "There was no sound RANGE could read in that file, so there's no transcript. The lesson comes from the picture only."
     }
     const got = await learnFromMedia({ audio, frames, title: s.title, note: s.note, truncatedAt })
-    const skills = [...new Set([...s.skills, ...got.skills, ...tagSkills(`${got.lesson} ${got.transcript.slice(0, 3000)}`)])]
+    // Tags from the last transcript give way to this one's; tags you picked stay.
+    const base = s.skills.filter((k) => !(s.autoSkills ?? []).includes(k))
+    const learned = [...new Set([...got.skills, ...tagSkills(`${got.lesson} ${got.transcript.slice(0, 3000)}`)])].filter((k) => !base.includes(k))
     await db.saves.update(id, {
-      transcript: got.transcript, lesson: got.lesson, skills,
+      transcript: audio ? got.transcript : undefined, lesson: got.lesson,
+      skills: [...base, ...learned], autoSkills: learned,
       ...(got.tip ? { tip: got.tip } : {}),
-      ...(poster && !s.thumb ? { thumb: poster } : {}),
+      // A new file brings its own still (kept on this device only).
+      ...(from.file ? { poster } : {}),
     })
-    return null
-  } catch (e) { return aiErrorText(e) }
+    return { note }
+  } catch (e) { return { error: aiErrorText(e) } }
 }
 
 export const markTried = async (id: number) => {

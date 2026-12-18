@@ -41,9 +41,30 @@ export interface IdeaItem { id?: number; ideaId: number; kind: IdeaItemKind; url
 /**
  * A tutorial, tip or reference saved to learn from: a reel, TikTok, pin or video (or an uploaded
  * file), tagged by skill. `transcript` and `lesson` come from the video's sound (and frames, for an
- * uploaded file). `media` is the uploaded file itself: it stays on this device and isn't synced.
+ * uploaded file). `media` is the uploaded file itself and `poster` a still from it: both stay on
+ * this device, out of sync and backups. `autoSkills` are the tags the last transcript added, so a
+ * new one can replace them without touching the ones you picked.
  */
-export interface Save { id?: number; url: string; title: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; tried: number[]; transcript?: string; lesson?: string; media?: Blob; mediaName?: string; createdAt: number }
+export interface Save { id?: number; url: string; title: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; autoSkills?: string[]; tried: number[]; transcript?: string; lesson?: string; media?: Blob; mediaName?: string; poster?: string; createdAt: number }
+
+/** Fields that never leave the device: voice notes, uploaded videos and stills taken from them. */
+const DEVICE_ONLY = ['audio', 'media', 'poster'] as const
+/** Tables that can hold device-only fields. */
+const DEVICE_TABLES = new Set(['captures', 'saves'])
+
+/** A copy of a row without its device-only fields, for sync and backups. */
+export function stripDeviceOnly<T extends object>(r: T): T {
+  const c = { ...r } as Record<string, unknown>
+  for (const k of DEVICE_ONLY) delete c[k]
+  return c as T
+}
+
+/** Puts this device's own files back on a row that came from sync or a backup. */
+export function keepDeviceOnly(row: Record<string, unknown>, local: Record<string, unknown> | undefined) {
+  if (!local) return row
+  for (const k of DEVICE_ONLY) if (local[k] !== undefined) row[k] = local[k]
+  return row
+}
 
 class RangeDB extends Dexie {
   tasks!: Table<Task, number>
@@ -181,9 +202,7 @@ export async function exportAll() {
   for (const t of db.tables) {
     const rows = await t.toArray()
     out[t.name] = rows.map((r) => {
-      const c = { ...(r as Record<string, unknown>) }
-      if (c.audio) delete c.audio
-      if (c.media) delete c.media
+      const c = stripDeviceOnly(r as Record<string, unknown>)
       if (t.name === 'kv' && (c.key === 'geminiKey' || c.key === 'calendarUrl')) return null
       return c
     }).filter(Boolean)
@@ -199,8 +218,16 @@ export async function importAll(json: { app?: string; data?: Record<string, unkn
       if (!rows) continue
       // Device-only secrets survive a restore.
       const keep = t.name === 'kv' ? (await t.bulkGet(['geminiKey', 'calendarUrl'])).filter(Boolean) : []
+      // So do voice notes and uploaded videos, on the rows they belong to (same id, same moment made).
+      const local = new Map<unknown, Record<string, unknown>>()
+      if (DEVICE_TABLES.has(t.name)) {
+        for (const r of (await t.toArray()) as Record<string, unknown>[]) if (DEVICE_ONLY.some((k) => r[k] !== undefined)) local.set(r.id, r)
+      }
+      const restored = local.size
+        ? (rows as Record<string, unknown>[]).map((r) => { const l = local.get(r.id); return l && l.createdAt === r.createdAt ? keepDeviceOnly({ ...r }, l) : r })
+        : rows
       await t.clear()
-      await t.bulkPut(rows as never[])
+      await t.bulkPut(restored as never[])
       if (keep.length) await t.bulkPut(keep as never[])
     }
   })

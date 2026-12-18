@@ -13,22 +13,54 @@
 
 export const MAX_AUDIO_SEC = 300 // 5 min of 16 kHz WAV ≈ 9.6 MB, inside Gemini's inline limit
 export const MAX_FILE_MB = 300
+/** Longest file RANGE decodes on the device. Decoding holds the whole soundtrack in memory, so past this a phone can run out. */
+export const MAX_DECODE_SEC = 15 * 60
 
-/** Pulls the soundtrack out of a video or audio file as 16 kHz mono WAV. */
-export async function extractAudio(file: Blob): Promise<{ wav: Blob; seconds: number; truncated: boolean } | null> {
-  const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-  const ctx = new AC()
+export type Extracted =
+  | { ok: true; wav: Blob; seconds: number; truncated: boolean }
+  | { ok: false; why: 'silent' | 'long'; seconds?: number }
+
+/**
+ * Pulls the soundtrack out of a video or audio file as 16 kHz mono WAV, the first five minutes at
+ * most. The length is checked first, from the file's header, so a long file is turned away before
+ * it's read into memory; and the sound is decoded straight to 16 kHz, a third of the memory of
+ * full rate.
+ */
+export async function extractAudio(file: Blob): Promise<Extracted> {
+  const length = await probeDuration(file)
+  if (length > MAX_DECODE_SEC) return { ok: false, why: 'long', seconds: length }
   let buf: AudioBuffer
-  try { buf = await ctx.decodeAudioData(await file.arrayBuffer()) } catch { return null } finally { ctx.close() }
+  try { buf = await offline(0).decodeAudioData(await file.arrayBuffer()) } catch { return { ok: false, why: 'silent' } }
   const seconds = Math.min(buf.duration, MAX_AUDIO_SEC)
-  const rate = 16000
-  const off = new OfflineAudioContext(1, Math.ceil(seconds * rate), rate)
+  const off = offline(seconds)
   const src = off.createBufferSource()
   src.buffer = buf
   src.connect(off.destination)
   src.start(0, 0, seconds)
   const out = await off.startRendering()
-  return { wav: toWav(out.getChannelData(0), rate), seconds: buf.duration, truncated: buf.duration > MAX_AUDIO_SEC }
+  return { ok: true, wav: toWav(out.getChannelData(0), out.sampleRate), seconds: buf.duration, truncated: buf.duration > MAX_AUDIO_SEC }
+}
+
+/** A mono offline context at 16 kHz, or the lowest rate this browser allows. Decoding in it resamples to that rate. */
+function offline(seconds: number): OfflineAudioContext {
+  for (const rate of [16000, 22050, 44100]) {
+    try { return new OfflineAudioContext(1, Math.max(1, Math.ceil(seconds * rate)), rate) } catch { /* rate not allowed here */ }
+  }
+  throw new Error('NO_AUDIO')
+}
+
+/** A file's length in seconds from its header, without reading it all. NaN if the browser can't tell. */
+export function probeDuration(file: Blob): Promise<number> {
+  const url = URL.createObjectURL(file)
+  const v = document.createElement('video')
+  v.preload = 'metadata'; v.muted = true
+  return new Promise<number>((ok) => {
+    const done = (d: number) => { clearTimeout(t); v.removeAttribute('src'); URL.revokeObjectURL(url); ok(d) }
+    const t = setTimeout(() => done(NaN), 8000)
+    v.onloadedmetadata = () => done(v.duration)
+    v.onerror = () => done(NaN)
+    v.src = url
+  })
 }
 
 function toWav(samples: Float32Array, rate: number) {
@@ -95,9 +127,16 @@ export async function startRecording(preferTab: boolean): Promise<Recording> {
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
   rec.start(1000)
   const end = () => stream!.getTracks().forEach((t) => t.stop())
+  // Stopping twice (a tap landing with the five-minute cut-off) gets the same recording back.
+  let stopped: Promise<Blob> | null = null
   return {
     source,
-    cancel: () => { try { rec.stop() } catch { /* already stopped */ } end() },
-    stop: () => new Promise<Blob>((ok) => { rec.onstop = () => { end(); ok(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })) }; rec.stop() }),
+    cancel: () => { if (rec.state !== 'inactive') try { rec.stop() } catch { /* already stopped */ } end() },
+    stop: () => stopped ??= new Promise<Blob>((ok) => {
+      const finish = () => { end(); ok(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })) }
+      if (rec.state === 'inactive') return finish()
+      rec.onstop = finish
+      try { rec.stop() } catch { finish() }
+    }),
   }
 }

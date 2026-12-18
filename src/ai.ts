@@ -146,7 +146,10 @@ export interface Learned { transcript: string; lesson: string; tip: string; skil
 export async function learnFromMedia(o: { audio?: Blob; frames?: string[]; title: string; note: string; truncatedAt?: number }): Promise<Learned> {
   const { SKILLS } = await import('./skills')
   const prompt = LEARN.replace('{IDS}', SKILLS.map((s) => `${s.id} (${s.label})`).join(', '))
-  const parts: Part[] = [{ text: `${prompt}\n\nTITLE: ${o.title || '(none)'}\nTHEIR NOTE: ${o.note || '(none)'}${o.truncatedAt ? `\n(The sound is the first ${Math.round(o.truncatedAt / 60)} minutes only.)` : ''}` }]
+  const about = o.audio
+    ? o.truncatedAt ? `\n(The sound is the first ${Math.round(o.truncatedAt / 60)} minutes only.)` : ''
+    : `\n(There's no sound with this one, only the stills: write "(no speech)" under TRANSCRIPT and take the lesson from what's on screen.)`
+  const parts: Part[] = [{ text: `${prompt}\n\nTITLE: ${o.title || '(none)'}\nTHEIR NOTE: ${o.note || '(none)'}${about}` }]
   if (o.audio) {
     if (o.audio.size > 18 * 1024 * 1024) throw new Error('TOO_LONG')
     parts.push({ inlineData: { mimeType: (o.audio.type || 'audio/webm').split(';')[0], data: await toBase64(o.audio) } })

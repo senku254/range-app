@@ -83,7 +83,7 @@ export default function Settings() {
         <p style={note}>Everything is stored on this device and works offline, with or without sync. A monthly backup file is still a good habit.{persisted === false && ' Tap "Keep my data safe" so the browser never clears it.'}</p>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           {persisted === false && <button className="btn light sm" onClick={async () => setPersisted(await navigator.storage.persist())}>Keep my data safe</button>}
-          <button className="btn sm" onClick={async () => { download(`range-backup-${ymd()}.json`, JSON.stringify(await exportAll(), null, 1), 'application/json'); setMsg('Backup saved to your downloads. Voice recordings are not included.') }}>Export backup</button>
+          <button className="btn sm" onClick={async () => { download(`range-backup-${ymd()}.json`, JSON.stringify(await exportAll(), null, 1), 'application/json'); setMsg('Backup saved to your downloads. Voice recordings and uploaded videos stay on this device, so they are not in the file, and restoring keeps them.') }}>Export backup</button>
           <label className="btn sm" style={{ cursor: 'pointer' }}>Import backup<input type="file" accept="application/json" style={{ display: 'none' }} onChange={async (e) => {
             const f = e.target.files?.[0]; if (!f) return
             try { await importAll(JSON.parse(await f.text())); await afterImport(); setMsg('Backup restored.') } catch (err) { setMsg(err instanceof Error ? err.message : 'Import failed') }
