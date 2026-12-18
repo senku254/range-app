@@ -3,7 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Save } from '../db'
 import { vibrate } from '../lib'
 import { findLinks, LABEL, parseEmbed } from '../embed'
-import { markTried, practiseToday, saveLink, SKILL_LABEL, SKILLS, suggest, type Context, type Suggestion } from '../skills'
+import { learn, markTried, practiseToday, saveFile, saveLink, SKILL_LABEL, SKILLS, suggest, type Context, type Suggestion } from '../skills'
+import { MAX_AUDIO_SEC, MAX_FILE_MB, startRecording, type Recording } from '../listen'
 import { Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { Section } from '../ui/layout'
@@ -58,9 +59,24 @@ function AddSave() {
       <div className="field"><span className="label">Skill · optional, RANGE guesses if you skip it</span>
         <div className="chips">{SKILLS.map((s) => <button type="button" key={s.id} className={`chip${skills.includes(s.id) ? ' on' : ''}`} onClick={() => setSkills(skills.includes(s.id) ? skills.filter((x) => x !== s.id) : [...skills, s.id])}>{s.label.toUpperCase()}</button>)}</div>
       </div>
-      <button className="btn ochre stamp"><Icon name="plus" size={16} />Save to the library</button>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button className="btn ochre stamp" style={{ flex: '2 1 200px' }}><Icon name="plus" size={16} />Save the link</button>
+        <label className="btn" style={{ flex: '1 1 160px', cursor: 'pointer' }}>
+          <Icon name="studio" size={16} />Upload a video
+          <input type="file" accept="video/*,audio/*" hidden onChange={async (ev) => {
+            const f = ev.target.files?.[0]; ev.target.value = ''
+            if (!f) return
+            if (f.size > MAX_FILE_MB * 1048576) { setMsg(`That file is over ${MAX_FILE_MB} MB.`); return }
+            const note = text.replace(/https?:\/\/\S+/g, '').trim()
+            const id = await saveFile(f, note, skills.length ? skills : undefined)
+            setText(''); setSkills([]); setMsg('Uploaded. Reading the sound and the picture for a transcript and the lesson…')
+            const err = await learn(id, { file: f })
+            setMsg(err ?? 'Done. The transcript and the lesson are on the card below.')
+          }} />
+        </label>
+      </div>
       {msg && <div className="small" style={{ color: 'var(--ochre)' }}>{msg}</div>}
-      <p className="small" style={{ margin: 0 }}>Your note matters most for Instagram: it's the only way RANGE knows what a reel is about. TikTok, YouTube and Pinterest titles are read for you.</p>
+      <p className="small" style={{ margin: 0 }}>For the full picture, tap <b>Listen while it plays</b> on a saved card, or upload the video file: RANGE writes a transcript and the steps it teaches. Uploaded files stay on this device.</p>
     </form>
   )
 }
@@ -70,20 +86,36 @@ function SaveCard({ s }: { s: Save }) {
   const [play, setPlay] = useState(false)
   const [note, setNote] = useState(s.note)
   const [edit, setEdit] = useState(false)
+  const [showText, setShowText] = useState(false)
   useEffect(() => setNote(s.note), [s.note])
   const tried = s.tried.length
+  const media = useObjectUrl(s.media)
+  const l = useLearn(s)
   return (
-    <Tilt className="card cut" max={3} style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      {play && e?.src && navigator.onLine
+    <Tilt className="card cut" max={2} style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      {l.listening && (
+        <div className="row" style={{ gap: 10, padding: '10px var(--card-pad)', background: 'rgba(232,80,60,.14)', borderBottom: '1px solid rgba(232,80,60,.4)', position: 'sticky', top: 0, zIndex: 2 }}>
+          <span className="rec" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', display: 'block', flexShrink: 0 }} />
+          <span style={{ flex: 1, fontSize: 14, lineHeight: 1.35 }}>Listening {l.source === 'tab' ? 'to this tab' : 'through the mic'} · {l.clock}. {l.source === 'tab' ? 'Play the video.' : 'Play the video out loud.'}</span>
+          <button className="btn sm" style={{ borderColor: 'var(--red)', color: 'var(--bone)' }} onClick={l.stop}><Icon name="stop" size={14} />Stop</button>
+        </div>
+      )}
+      {media && (play || !e)
+        ? <video src={media} controls playsInline poster={s.thumb} style={{ width: '100%', maxHeight: 520, display: 'block', background: '#000' }} />
+        : (play || l.listening) && e?.src && navigator.onLine
         ? <iframe src={e.src} title={e.label} height={e.height} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen style={{ width: '100%', border: 0, display: 'block', background: '#101012' }} />
-        : <button onClick={() => e?.src ? setPlay(true) : window.open(s.url, '_blank', 'noopener')} className={`refthumb ${e ? TILE[e.platform] ?? '' : ''}`} style={{ width: '100%', height: 150, border: 0, cursor: 'pointer' }} aria-label={e?.src ? 'Play here' : 'Open'}>
+        : <button onClick={() => e?.src || media ? setPlay(true) : s.url && window.open(s.url, '_blank', 'noopener')} className={`refthumb ${e ? TILE[e.platform] ?? '' : ''}`} style={{ width: '100%', height: 150, border: 0, cursor: 'pointer' }} aria-label={e?.src || media ? 'Play here' : 'Open'}>
             {s.thumb && <img src={s.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
-            <b style={{ fontSize: 12 }}>{e ? LABEL[e.platform] : 'LINK'}{s.author ? ` · ${s.author}` : ''} · {e?.src ? 'play here' : 'open'}</b>
+            <b style={{ fontSize: 12 }}>{e ? LABEL[e.platform] : 'VIDEO'}{s.author ? ` · ${s.author}` : ''} · {e?.src || media ? 'play here' : 'open'}</b>
           </button>}
       <div style={{ padding: 'var(--card-pad)', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-        <div className="chips" style={{ gap: 6 }}>{s.skills.map((k) => <span key={k} className="sizechip">{(SKILL_LABEL[k] ?? k).toUpperCase()}</span>)}{!s.skills.length && <button className="sizechip" style={{ background: 'transparent', cursor: 'pointer' }} onClick={() => setEdit(true)}>PICK A SKILL</button>}</div>
+        <div className="chips" style={{ gap: 6 }}>{s.skills.map((k) => <span key={k} className="sizechip">{(SKILL_LABEL[k] ?? k).toUpperCase()}</span>)}{!s.skills.length && <button className="sizechip" style={{ background: 'transparent', cursor: 'pointer' }} onClick={() => setEdit(true)}>PICK A SKILL</button>}{s.transcript !== undefined && <span className="sizechip" style={{ borderColor: 'var(--ochre)', color: 'var(--ochre)' }}>TRANSCRIBED</span>}</div>
         <div style={{ fontSize: 16, lineHeight: 1.35, fontWeight: 600, color: 'var(--sand2)' }}>{s.title || s.note || e?.label}</div>
         {s.tip && <div className="row" style={{ gap: 8, alignItems: 'flex-start' }}><Icon name="spark" size={14} color="var(--ochre)" /><span className="small" style={{ color: 'var(--ochre)' }}>{s.tip}</span></div>}
+        {s.lesson && <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.5, color: 'var(--muted)', borderLeft: '2px solid var(--ochre)', paddingLeft: 12 }}>{s.lesson}</div>}
+        {!!s.transcript && (showText
+          ? <div style={{ whiteSpace: 'pre-wrap', fontSize: 13.5, lineHeight: 1.5, color: 'var(--dim)', maxHeight: 260, overflow: 'auto', background: 'rgba(0,0,0,.25)', padding: 12 }}>{s.transcript}</div>
+          : <button className="textbtn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setShowText(true)}>Show transcript</button>)}
         {edit ? (
           <div className="stack" style={{ gap: 8 }}>
             <input className="input" autoFocus value={note} onChange={(ev) => setNote(ev.target.value)} aria-label="Your note" placeholder="Why you saved it" />
@@ -91,14 +123,74 @@ function SaveCard({ s }: { s: Save }) {
             <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setEdit(false); if (note !== s.note) db.saves.update(s.id!, { note: note.trim() }) }}>Done</button>
           </div>
         ) : <button className="textbtn quiet" style={{ alignSelf: 'flex-start', textAlign: 'left' }} onClick={() => setEdit(true)}>{s.note && s.title ? `Note: ${s.note}` : s.note ? 'Edit note or skills' : 'Add a note on why you saved it'}</button>}
+        {!l.listening && (
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {e?.src && <button className="btn sm" onClick={() => { setPlay(true); l.listen() }} disabled={l.busy}><Icon name="mic" size={15} />{s.transcript !== undefined ? 'Listen again' : 'Listen while it plays'}</button>}
+            <label className="btn sm" style={{ cursor: l.busy ? 'default' : 'pointer', opacity: l.busy ? .55 : 1 }}>
+              <Icon name="plus" size={15} />{s.media ? 'Replace the file' : 'Upload the video'}
+              <input type="file" accept="video/*,audio/*" hidden disabled={l.busy} onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) l.upload(f) }} />
+            </label>
+            {s.media && !l.busy && <button className="btn sm" onClick={() => l.run({ file: s.media })}>{s.transcript !== undefined ? 'Read it again' : 'Transcribe'}</button>}
+          </div>
+        )}
+        {l.status && <div className="small" style={{ color: l.error ? 'var(--orange)' : 'var(--ochre)' }}>{l.status}</div>}
         <div className="row" style={{ gap: 8, marginTop: 'auto', paddingTop: 8 }}>
           <button className="btn sm ochre" onClick={() => { vibrate([20, 30, 20]); markTried(s.id!) }}><Icon name="check" size={15} />{tried ? `Tried ×${tried}` : 'I tried it'}</button>
-          <a className="btn sm" href={s.url} target="_blank" rel="noopener noreferrer">Open<Icon name="arrow" size={14} /></a>
-          <button className="iconbtn" style={{ marginLeft: 'auto' }} aria-label="Remove from library" onClick={() => db.saves.delete(s.id!)}><Icon name="x" size={16} /></button>
+          {s.url && <a className="btn sm" href={s.url} target="_blank" rel="noopener noreferrer">Open<Icon name="arrow" size={14} /></a>}
+          {s.media && <button className="textbtn quiet" title={`${(s.media.size / 1048576).toFixed(0)} MB on this device`} onClick={() => db.saves.update(s.id!, { media: undefined, mediaName: undefined })}>Free {(s.media.size / 1048576).toFixed(s.media.size < 10485760 ? 1 : 0)} MB</button>}
+          <button className="iconbtn" style={{ marginLeft: 'auto' }} aria-label="Remove from library" onClick={() => { l.cancel(); db.saves.delete(s.id!) }}><Icon name="x" size={16} /></button>
         </div>
       </div>
     </Tilt>
   )
+}
+
+function useObjectUrl(b?: Blob) {
+  const [url, setUrl] = useState<string>()
+  useEffect(() => { if (!b) { setUrl(undefined); return } const u = URL.createObjectURL(b); setUrl(u); return () => URL.revokeObjectURL(u) }, [b])
+  return url
+}
+
+/** Upload, listen and transcribe for one save, with a status line. */
+function useLearn(s: Save) {
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState(false)
+  const [rec, setRec] = useState<Recording | null>(null)
+  const [secs, setSecs] = useState(0)
+  useEffect(() => {
+    if (!rec) return
+    const t0 = Date.now()
+    const t = setInterval(() => { const n = Math.round((Date.now() - t0) / 1000); setSecs(n); if (n >= MAX_AUDIO_SEC) stop() }, 500)
+    return () => clearInterval(t)
+  }, [rec]) // eslint-disable-line
+  const run = async (from: { file?: Blob; recording?: Blob }) => {
+    setBusy(true); setError(false)
+    setStatus(from.file ? 'Reading the sound and the picture, then writing the transcript and the lesson…' : 'Writing the transcript and the lesson…')
+    const err = await learn(s.id!, from)
+    setBusy(false); setError(!!err); setStatus(err ?? 'Done. The transcript and the lesson now shape your suggestions and prep sheets.')
+    if (!err) vibrate([20, 30, 20])
+  }
+  const upload = async (f: File) => {
+    if (f.size > MAX_FILE_MB * 1048576) { setError(true); setStatus(`That file is over ${MAX_FILE_MB} MB. Trim it or upload a shorter clip.`); return }
+    await db.saves.update(s.id!, { media: f, mediaName: f.name })
+    run({ file: f })
+  }
+  const listen = async () => {
+    setError(false); setStatus('')
+    try { const r = await startRecording(true); setSecs(0); setRec(r) } catch { setError(true); setStatus("Couldn't use the microphone. Allow it in the browser's site settings.") }
+  }
+  const stop = async () => {
+    if (!rec) return
+    const r = rec; setRec(null)
+    const blob = await r.stop()
+    if (blob.size < 2000) { setError(true); setStatus('Nothing was recorded. Play the video while RANGE listens.'); return }
+    run({ recording: blob })
+  }
+  const cancel = () => { rec?.cancel(); setRec(null) }
+  useEffect(() => () => rec?.cancel(), [rec])
+  const clock = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`
+  return { busy, status, error, listening: !!rec, source: rec?.source, clock, listen, stop, upload, run, cancel }
 }
 
 /** A compact list of suggestions, used on Today, boards, Body and Studio. */
@@ -111,10 +203,10 @@ export function SuggestList({ items, empty, light }: { items: Suggestion[] | und
         const e = parseEmbed(s.url)
         return (
           <div key={`${s.kind}${s.id}`} className="row" style={{ gap: 12, padding: '10px 0', borderTop: '1px solid var(--line2)', alignItems: 'flex-start' }}>
-            <a href={s.url} target="_blank" rel="noopener noreferrer" className={`refthumb ${e ? TILE[e.platform] ?? '' : ''}`} style={{ width: 48, height: 64, padding: 5 }} aria-label={`Open ${s.title}`}><b style={{ fontSize: 10 }}>{e ? LABEL[e.platform] : 'LINK'}</b></a>
+            <a href={s.url || '#/studio/skills'} {...(s.url ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className={`refthumb ${e ? TILE[e.platform] ?? '' : ''}`} style={{ width: 48, height: 64, padding: 5 }} aria-label={`Open ${s.title}`}><b style={{ fontSize: 10 }}>{e ? LABEL[e.platform] : 'VIDEO'}</b></a>
             <span className="stack" style={{ gap: 3, flex: 1, minWidth: 0 }}>
               <span className="label" style={{ color: light ? 'var(--dim)' : undefined }}>{s.skills.map((k) => SKILL_LABEL[k]).filter(Boolean).slice(0, 2).join(' · ') || 'Saved'}{s.ideaTitle ? ` · from ${s.ideaTitle}` : ''}</span>
-              <a href={s.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 15, lineHeight: 1.35, color: 'var(--bone)', fontWeight: 550 }}>{s.title.length > 110 ? `${s.title.slice(0, 107)}…` : s.title}</a>
+              <a href={s.url || '#/studio/skills'} {...(s.url ? { target: '_blank', rel: 'noopener noreferrer' } : {})} style={{ fontSize: 15, lineHeight: 1.35, color: 'var(--bone)', fontWeight: 550 }}>{s.title.length > 110 ? `${s.title.slice(0, 107)}…` : s.title}</a>
               {s.tip && <span className="small" style={{ color: 'var(--ochre)' }}>{s.tip}</span>}
             </span>
             {s.kind === 'save' && <button className="btn sm" style={{ flexShrink: 0, padding: '0 10px' }} aria-label={`I tried ${s.title}`} onClick={() => { vibrate([20, 30, 20]); markTried(s.id) }}><Icon name="check" size={15} />{s.tried ? `×${s.tried}` : 'Tried'}</button>}

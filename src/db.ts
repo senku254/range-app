@@ -38,8 +38,12 @@ export type IdeaItemKind = 'REF' | 'SHOT'
 export type ShotSize = 'WIDE' | 'MED' | 'CU' | 'INSERT' | 'MOVE'
 /** A moodboard reference (a link: Instagram, Pinterest, YouTube, TikTok, an image) or a shot on the list. */
 export interface IdeaItem { id?: number; ideaId: number; kind: IdeaItemKind; url?: string; text: string; title?: string; size?: ShotSize; done: boolean; doneAt?: number; order: number; createdAt: number }
-/** A tutorial, tip or reference saved to learn from: a reel, TikTok, pin or video, tagged by skill. */
-export interface Save { id?: number; url: string; title: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; tried: number[]; createdAt: number }
+/**
+ * A tutorial, tip or reference saved to learn from: a reel, TikTok, pin or video (or an uploaded
+ * file), tagged by skill. `transcript` and `lesson` come from the video's sound (and frames, for an
+ * uploaded file). `media` is the uploaded file itself: it stays on this device and isn't synced.
+ */
+export interface Save { id?: number; url: string; title: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; tried: number[]; transcript?: string; lesson?: string; media?: Blob; mediaName?: string; createdAt: number }
 
 class RangeDB extends Dexie {
   tasks!: Table<Task, number>
@@ -179,6 +183,7 @@ export async function exportAll() {
     out[t.name] = rows.map((r) => {
       const c = { ...(r as Record<string, unknown>) }
       if (c.audio) delete c.audio
+      if (c.media) delete c.media
       if (t.name === 'kv' && (c.key === 'geminiKey' || c.key === 'calendarUrl')) return null
       return c
     }).filter(Boolean)

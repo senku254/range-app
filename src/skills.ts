@@ -78,7 +78,7 @@ const STOP = new Set('the a an and or of to in on for with my your this that it 
 export const words = (t: string) => new Set(t.toLowerCase().replace(/https?:\/\/\S+/g, ' ').split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w)))
 
 export interface Context { skills: string[]; text: string; why: string }
-export interface Suggestion { kind: 'save' | 'ref'; id: number; url: string; title: string; note: string; tip?: string; skills: string[]; why: string; ideaTitle?: string; tried: number }
+export interface Suggestion { kind: 'save' | 'ref'; id: number; url: string; title: string; note: string; tip?: string; lesson?: string; skills: string[]; why: string; ideaTitle?: string; tried: number }
 
 /** What an idea needs right now, from its kind, stage and words. */
 export function ideaContext(idea: Idea): Context {
@@ -108,9 +108,9 @@ export async function suggest(ctx: Context, limit = 4, excludeIdea?: number): Pr
   }
   const out: (Suggestion & { score: number })[] = []
   for (const s of saves) {
-    const text = `${s.title} ${s.note} ${s.tip ?? ''}`
+    const text = `${s.title} ${s.note} ${s.tip ?? ''} ${s.lesson ?? ''} ${(s.transcript ?? '').slice(0, 3000)}`
     const sc = score(s.skills, text, s.tried.length)
-    if (sc >= 3) out.push({ kind: 'save', id: s.id!, url: s.url, title: s.title || s.note || parseEmbed(s.url)?.label || 'Saved link', note: s.note, tip: s.tip, skills: s.skills, why: ctx.why, tried: s.tried.length, score: sc })
+    if (sc >= 3) out.push({ kind: 'save', id: s.id!, url: s.url, title: s.title || s.note || parseEmbed(s.url)?.label || s.mediaName || 'Saved video', note: s.note, tip: s.tip, lesson: s.lesson, skills: s.skills, why: ctx.why, tried: s.tried.length, score: sc })
   }
   for (const r of refs as IdeaItem[]) {
     if (r.ideaId === excludeIdea || !r.url) continue
@@ -155,6 +155,42 @@ export async function practiseToday(limit = 2): Promise<Suggestion[]> {
     if (picked.length >= limit) break
   }
   return picked
+}
+
+/* ───────────── transcripts ───────────── */
+
+/** Saves an uploaded video (or audio) file to the library and learns from it. */
+export async function saveFile(file: File, note = '', skills?: string[]) {
+  const title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
+  return db.saves.add({ url: '', title, note, skills: skills ?? tagSkills(`${title} ${note}`), tried: [], media: file, mediaName: file.name, createdAt: Date.now() })
+}
+
+/**
+ * Transcript, lesson, tip and skills for a save: from an uploaded file (sound + stills) or from a
+ * recording made while the embed played. Returns an error message, or null when it worked.
+ */
+export async function learn(id: number, from: { file?: Blob; recording?: Blob }): Promise<string | null> {
+  const s = await db.saves.get(id)
+  if (!s) return 'That save is gone.'
+  const { learnFromMedia, aiErrorText } = await import('./ai')
+  const { extractAudio, grabFrames } = await import('./listen')
+  try {
+    let audio = from.recording, frames: string[] = [], truncatedAt: number | undefined, poster: string | undefined
+    if (from.file) {
+      const [a, f] = await Promise.all([extractAudio(from.file), from.file.type.startsWith('video') ? grabFrames(from.file) : Promise.resolve({ frames: [] as string[], poster: undefined })])
+      if (!a && !f.frames.length) return "Couldn't read that file. Try an MP4 or MOV straight from your phone's gallery."
+      audio = a?.wav; frames = f.frames; poster = f.poster
+      if (a?.truncated) truncatedAt = 300
+    }
+    const got = await learnFromMedia({ audio, frames, title: s.title, note: s.note, truncatedAt })
+    const skills = [...new Set([...s.skills, ...got.skills, ...tagSkills(`${got.lesson} ${got.transcript.slice(0, 3000)}`)])]
+    await db.saves.update(id, {
+      transcript: got.transcript, lesson: got.lesson, skills,
+      ...(got.tip ? { tip: got.tip } : {}),
+      ...(poster && !s.thumb ? { thumb: poster } : {}),
+    })
+    return null
+  } catch (e) { return aiErrorText(e) }
 }
 
 export const markTried = async (id: number) => {

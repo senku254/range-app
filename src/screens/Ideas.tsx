@@ -380,7 +380,7 @@ function Prep({ idea, refs, shots }: { idea: Idea; refs: IdeaItem[]; shots: Idea
       const list = related ?? []
       const text = await shootPrep(idea,
         refs.map((r) => [parseEmbed(r.url ?? '')?.label, r.title, r.text].filter(Boolean).join(': ')),
-        list.map((s) => [s.title, s.tip, s.note && s.note !== s.title ? s.note : ''].filter(Boolean).join(' · ')),
+        list.map((s) => [s.title, s.tip, s.note && s.note !== s.title ? s.note : '', s.lesson ? `lesson: ${s.lesson.replace(/\s+/g, ' ').slice(0, 500)}` : ''].filter(Boolean).join(' · ')),
         shots.map((s) => s.text))
       // Swap [n] for the saved item's name so the sheet still reads right after the library changes.
       const named = text.replace(/\[(\d+)\]/g, (m, n) => { const s = list[Number(n) - 1]; return s ? `“${s.title.length > 60 ? `${s.title.slice(0, 57)}…` : s.title}”` : m })

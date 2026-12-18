@@ -6,7 +6,7 @@ import { db } from './db'
   Local-first sync. The device's IndexedDB stays the source of truth for the UI.
   Every local change is marked dirty, pushed to one Supabase table as a JSON row,
   and changes from the other device are pulled and applied. Last change wins.
-  Voice audio and the Gemini key never leave the device.
+  Voice audio, uploaded videos and the Gemini key never leave the device.
 */
 
 const CFG_KEY = 'range.sync'
@@ -84,6 +84,7 @@ async function session(): Promise<Session | null> {
 const toRow = (r: Record<string, unknown>) => {
   const c = { ...r }
   delete c.audio
+  delete c.media // uploaded videos stay on the device that has them
   return c
 }
 
@@ -162,6 +163,7 @@ async function apply(rows: RemoteRow[]) {
         const existing = await t.get(key)
         const row = { ...r.data }
         if (existing?.audio) row.audio = existing.audio // keep the voice note on the device that recorded it
+        if (existing?.media) row.media = existing.media
         await t.put(row)
         delete dirty[`${r.tbl}|${r.id}`]
       }
