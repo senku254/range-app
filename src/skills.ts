@@ -78,7 +78,7 @@ const STOP = new Set('the a an and or of to in on for with my your this that it 
 export const words = (t: string) => new Set(t.toLowerCase().replace(/https?:\/\/\S+/g, ' ').split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w)))
 
 export interface Context { skills: string[]; text: string; why: string }
-export interface Suggestion { kind: 'save' | 'ref'; id: number; url: string; title: string; note: string; tip?: string; skills: string[]; why: string; ideaTitle?: string; tried: number }
+export interface Suggestion { kind: 'save' | 'ref'; id: number; url: string; title: string; note: string; tip?: string; lesson?: string; skills: string[]; why: string; ideaTitle?: string; tried: number }
 
 /** What an idea needs right now, from its kind, stage and words. */
 export function ideaContext(idea: Idea): Context {
@@ -108,9 +108,9 @@ export async function suggest(ctx: Context, limit = 4, excludeIdea?: number): Pr
   }
   const out: (Suggestion & { score: number })[] = []
   for (const s of saves) {
-    const text = `${s.title} ${s.note} ${s.tip ?? ''}`
+    const text = `${s.title} ${s.note} ${s.tip ?? ''} ${s.lesson ?? ''} ${(s.transcript ?? '').slice(0, 3000)}`
     const sc = score(s.skills, text, s.tried.length)
-    if (sc >= 3) out.push({ kind: 'save', id: s.id!, url: s.url, title: s.title || s.note || parseEmbed(s.url)?.label || 'Saved link', note: s.note, tip: s.tip, skills: s.skills, why: ctx.why, tried: s.tried.length, score: sc })
+    if (sc >= 3) out.push({ kind: 'save', id: s.id!, url: s.url, title: s.title || s.note || parseEmbed(s.url)?.label || s.mediaName || 'Saved video', note: s.note, tip: s.tip, lesson: s.lesson, skills: s.skills, why: ctx.why, tried: s.tried.length, score: sc })
   }
   for (const r of refs as IdeaItem[]) {
     if (r.ideaId === excludeIdea || !r.url) continue
@@ -150,11 +150,60 @@ export async function todayContexts(): Promise<Context[]> {
 export async function practiseToday(limit = 2): Promise<Suggestion[]> {
   const picked: Suggestion[] = []
   for (const ctx of await todayContexts()) {
-    const s = (await suggest(ctx, 3)).find((x) => !picked.some((p) => p.url === x.url))
+    // The same item, or the same link saved twice. Uploaded videos have no link, so they go by id.
+    const s = (await suggest(ctx, 3)).find((x) => !picked.some((p) => (p.kind === x.kind && p.id === x.id) || (!!x.url && p.url === x.url)))
     if (s) picked.push(s)
     if (picked.length >= limit) break
   }
   return picked
+}
+
+/* ───────────── transcripts ───────────── */
+
+/** Saves an uploaded video (or audio) file to the library and learns from it. */
+export async function saveFile(file: File, note = '', skills?: string[]) {
+  const title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
+  return db.saves.add({ url: '', title, note, skills: skills ?? tagSkills(`${title} ${note}`), tried: [], media: file, mediaName: file.name, createdAt: Date.now() })
+}
+
+/**
+ * Transcript, lesson, tip and skills for a save: from an uploaded file (sound + stills) or from a
+ * recording made while the embed played. Returns `error` when it didn't work, and `note` when it
+ * worked with a catch (no sound in the file, or only the first five minutes heard).
+ */
+export async function learn(id: number, from: { file?: Blob; recording?: Blob }): Promise<{ error?: string; note?: string }> {
+  const s = await db.saves.get(id)
+  if (!s) return { error: 'That save is gone.' }
+  const { learnFromMedia, aiErrorText } = await import('./ai')
+  const { extractAudio, grabFrames, MAX_DECODE_SEC, MAX_AUDIO_SEC } = await import('./listen')
+  try {
+    let audio = from.recording, frames: string[] = [], truncatedAt: number | undefined, poster: string | undefined
+    let note: string | undefined
+    if (from.file) {
+      const isVideo = from.file.type.startsWith('video')
+      const a = await extractAudio(from.file)
+      if (!a.ok && a.why === 'long') return { error: `That file runs ${Math.round((a.seconds ?? 0) / 60)} minutes. RANGE reads files up to ${MAX_DECODE_SEC / 60} minutes on the phone, so trim it to the part you want in your gallery, then upload it again.` }
+      const f = isVideo ? await grabFrames(from.file) : { frames: [] as string[], poster: undefined }
+      if (!a.ok && !f.frames.length) return { error: "Couldn't read that file. Try an MP4 or MOV straight from your phone's gallery." }
+      frames = f.frames; poster = f.poster
+      if (a.ok) {
+        audio = a.wav
+        if (a.truncated) { truncatedAt = MAX_AUDIO_SEC; note = `It's a long one, so the transcript covers the first ${MAX_AUDIO_SEC / 60} minutes.` }
+      } else note = "There was no sound RANGE could read in that file, so there's no transcript. The lesson comes from the picture only."
+    }
+    const got = await learnFromMedia({ audio, frames, title: s.title, note: s.note, truncatedAt })
+    // Tags from the last transcript give way to this one's; tags you picked stay.
+    const base = s.skills.filter((k) => !(s.autoSkills ?? []).includes(k))
+    const learned = [...new Set([...got.skills, ...tagSkills(`${got.lesson} ${got.transcript.slice(0, 3000)}`)])].filter((k) => !base.includes(k))
+    await db.saves.update(id, {
+      transcript: audio ? got.transcript : undefined, lesson: got.lesson,
+      skills: [...base, ...learned], autoSkills: learned,
+      ...(got.tip ? { tip: got.tip } : {}),
+      // A new file brings its own still (kept on this device only).
+      ...(from.file ? { poster } : {}),
+    })
+    return { note }
+  } catch (e) { return { error: aiErrorText(e) } }
 }
 
 export const markTried = async (id: number) => {

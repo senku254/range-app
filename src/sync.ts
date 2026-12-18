@@ -1,12 +1,12 @@
 import type { SupabaseClient, Session } from '@supabase/supabase-js'
 import type { Table } from 'dexie'
-import { db } from './db'
+import { db, keepDeviceOnly, stripDeviceOnly } from './db'
 
 /*
   Local-first sync. The device's IndexedDB stays the source of truth for the UI.
   Every local change is marked dirty, pushed to one Supabase table as a JSON row,
   and changes from the other device are pulled and applied. Last change wins.
-  Voice audio and the Gemini key never leave the device.
+  Voice audio, uploaded videos (and stills from them) and the Gemini key never leave the device.
 */
 
 const CFG_KEY = 'range.sync'
@@ -81,11 +81,8 @@ async function session(): Promise<Session | null> {
   return data.session
 }
 
-const toRow = (r: Record<string, unknown>) => {
-  const c = { ...r }
-  delete c.audio
-  return c
-}
+// Voice notes, uploaded videos and stills from them stay on the device that has them.
+const toRow = (r: Record<string, unknown>) => stripDeviceOnly(r)
 
 let running: Promise<void> | null = null
 export function syncNow(): Promise<void> {
@@ -160,9 +157,7 @@ async function apply(rows: RemoteRow[]) {
         const key = numericKey(t) ? Number(r.id) : r.id
         if (r.deleted || !r.data) { await t.delete(key); continue }
         const existing = await t.get(key)
-        const row = { ...r.data }
-        if (existing?.audio) row.audio = existing.audio // keep the voice note on the device that recorded it
-        await t.put(row)
+        await t.put(keepDeviceOnly({ ...r.data }, existing))
         delete dirty[`${r.tbl}|${r.id}`]
       }
     })

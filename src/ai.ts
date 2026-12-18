@@ -39,7 +39,7 @@ async function snapshot() {
     courtLast14Days: court.map((c) => `${c.date} ${c.status}`),
     calendarNext7Days: cal ? cal.events.map((e) => `${e.allDay ? e.start : new Date(e.start).toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.allDay ? ' (all day)' : ''} ${e.title}${e.location ? ` @ ${e.location}` : ''}`) : 'calendar not connected',
     ideaBoards: ideas.map((i) => `${i.spotlight ? '[SPOTLIGHT] ' : ''}${i.title} (${i.kind.toLowerCase()}, ${i.status}${i.due ? `, for ${i.due}` : ''})${i.brief ? `: ${i.brief.slice(0, 160)}` : ''}`),
-    skillLibrary: saves.map((s) => `${s.title || s.note} [${s.skills.join(', ')}]${s.tip ? ` tip: ${s.tip}` : ''}${s.note && s.title ? ` note: ${s.note}` : ''}${s.tried.length ? ` (tried ${s.tried.length}x)` : ''}`),
+    skillLibrary: saves.map((s) => `${s.title || s.note} [${s.skills.join(', ')}]${s.tip ? ` tip: ${s.tip}` : ''}${s.note && s.title ? ` note: ${s.note}` : ''}${s.lesson ? ` lesson: ${s.lesson.replace(/\s+/g, ' ').slice(0, 400)}` : ''}${s.tried.length ? ` (tried ${s.tried.length}x)` : ''}`),
     interestHeadlines: (feed?.items ?? []).slice(0, 10).map((i) => `[${i.topic}] ${i.title}`),
   }
 }
@@ -127,6 +127,51 @@ ON THE MOODBOARD: ${refs.length ? refs.join('; ') : '(none)'}
 SAVED REFERENCES (numbered): ${saves.length ? saves.map((s, i) => `[${i + 1}] ${s}`).join('; ') : '(none)'}
 SHOTS ALREADY ON THE LIST: ${shots.length ? shots.join('; ') : '(none)'}`
   return gemini([{ text }], PREP)
+}
+
+const LEARN = `A filmmaker, editor and designer saved this tutorial or reference to learn from. You get its sound and, if there are any, stills taken across the video in order.
+Answer in exactly these four parts, each heading alone on its line:
+TRANSCRIPT
+Word for word what's said, in the language spoken (English, Swahili or Sheng). Drop filler. If nobody speaks, write "(no speech)".
+LESSON
+3 to 7 short numbered steps: what it teaches, the way you'd do it, with settings, tools, menu names, numbers and moves exactly as said or shown on screen. Use the stills for anything shown but not said. If it's only a reference, not a how-to, say what to take from it instead.
+TIP
+One line, under 90 characters: the single thing to remember.
+SKILLS
+1 to 3 ids from this list, comma separated: {IDS}`
+
+export interface Learned { transcript: string; lesson: string; tip: string; skills: string[] }
+
+/** Transcript and the lesson of a saved video, from its sound and (for uploads) stills. */
+export async function learnFromMedia(o: { audio?: Blob; frames?: string[]; title: string; note: string; truncatedAt?: number }): Promise<Learned> {
+  const { SKILLS } = await import('./skills')
+  const prompt = LEARN.replace('{IDS}', SKILLS.map((s) => `${s.id} (${s.label})`).join(', '))
+  const about = o.audio
+    ? o.truncatedAt ? `\n(The sound is the first ${Math.round(o.truncatedAt / 60)} minutes only.)` : ''
+    : `\n(There's no sound with this one, only the stills: write "(no speech)" under TRANSCRIPT and take the lesson from what's on screen.)`
+  const parts: Part[] = [{ text: `${prompt}\n\nTITLE: ${o.title || '(none)'}\nTHEIR NOTE: ${o.note || '(none)'}${about}` }]
+  if (o.audio) {
+    if (o.audio.size > 18 * 1024 * 1024) throw new Error('TOO_LONG')
+    parts.push({ inlineData: { mimeType: (o.audio.type || 'audio/webm').split(';')[0], data: await toBase64(o.audio) } })
+  }
+  for (const f of o.frames ?? []) parts.push({ inlineData: { mimeType: 'image/jpeg', data: f } })
+  return parseLearned(await gemini(parts), SKILLS.map((s) => s.id))
+}
+
+/** Splits the model's four-part answer. Exported for tests. */
+export function parseLearned(out: string, skillIds: string[]): Learned {
+  const part = (name: string, next: string[]) => {
+    const m = out.match(new RegExp(`^\\s*\\**${name}\\**:?\\s*$([\\s\\S]*?)(?=^\\s*\\**(?:${next.join('|')})\\**:?\\s*$|$(?![\\s\\S]))`, 'm'))
+    return m ? m[1].trim() : ''
+  }
+  const ids = new Set(skillIds)
+  const transcript = part('TRANSCRIPT', ['LESSON', 'TIP', 'SKILLS'])
+  return {
+    transcript: /^\(?no speech\)?$/i.test(transcript) ? '' : transcript.slice(0, 20000),
+    lesson: part('LESSON', ['TIP', 'SKILLS']).slice(0, 2000),
+    tip: part('TIP', ['SKILLS']).split('\n')[0].slice(0, 120),
+    skills: part('SKILLS', ['__END__']).toLowerCase().split(/[^a-z]+/).filter((x) => ids.has(x)).slice(0, 3),
+  }
 }
 
 const toBase64 = (b: Blob) => new Promise<string>((ok, bad) => {
