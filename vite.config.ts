@@ -22,6 +22,8 @@ export default defineConfig({
           { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        // Lets Instagram, TikTok, Pinterest and YouTube share straight to RANGE on Android.
+        share_target: { action: '/', method: 'GET', params: { title: 'share_title', text: 'share_text', url: 'share_url' } },
         shortcuts: [
           { name: 'Capture', url: '/#/capture', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
           { name: 'Today', url: '/#/today', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },

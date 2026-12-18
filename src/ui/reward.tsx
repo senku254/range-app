@@ -8,7 +8,25 @@ import { Tilt } from './depth'
 
 /** The live game state. Recomputes whenever anything it reads changes. */
 export function useGame() {
-  return useLiveQuery(() => gameState(), [ymd()])
+  const day = useDay()
+  return useLiveQuery(() => gameState(), [day])
+}
+
+/** Today's date, rolling over at local midnight (and when the app comes back into view). */
+export function useDay() {
+  const [day, setDay] = useState(ymd)
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout>
+    const arm = () => {
+      const now = new Date()
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2)
+      t = setTimeout(() => { setDay(ymd()); arm() }, next.getTime() - now.getTime())
+    }
+    const seen = () => { if (document.visibilityState === 'visible') setDay(ymd()) }
+    arm(); document.addEventListener('visibilitychange', seen)
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', seen) }
+  }, [])
+  return day
 }
 
 /** A chunky segmented XP bar. */

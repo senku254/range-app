@@ -6,20 +6,22 @@ import { vibrate } from '../lib'
 import { Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs } from '../ui/layout'
+import { SkillLibrary, SuggestList, useSuggest } from './Skills'
 
 const STAGES = ['Brief', 'Refs', 'Draft', 'Revisions', 'Delivered']
-type T = 'jobs' | 'notebook' | 'presets' | 'prompts'
+type T = 'jobs' | 'skills' | 'notebook' | 'presets' | 'prompts'
 const L = ({ children, color }: { children: React.ReactNode; color?: string }) => <div className="label" style={{ color }}>{children}</div>
-const TABS = [['jobs', 'Jobs'], ['notebook', 'Notebook'], ['presets', 'Presets'], ['prompts', 'Prompts']] as const
+const TABS = [['jobs', 'Jobs'], ['skills', 'Skills'], ['notebook', 'Notebook'], ['presets', 'Presets'], ['prompts', 'Prompts']] as const
 const SUB: Record<T, string> = {
   jobs: 'Client edits, posters and RANGE work, from brief to delivered.',
+  skills: 'Tutorials and references you saved, matched back to your shoots, edits, posters and court.',
   notebook: 'Everything you captured. Keep it, send it to the slate, or turn a voice note into text.',
   presets: 'Resolve colour transforms and camera notes, ready to copy.',
   prompts: 'Higgsfield and poster prompts you reuse.',
 }
 
-export default function Studio() {
-  const [tab, setTab] = useState<T>('jobs')
+export default function Studio({ sub }: { sub?: string }) {
+  const [tab, setTab] = useState<T>(TABS.some(([k]) => k === sub) ? sub as T : 'jobs')
   const active = useLiveQuery(() => db.jobs.filter((j) => j.stage < 4).count(), [])
   return (
     <div className="cinema" style={{ minHeight: '100dvh', background: 'var(--umber)', color: 'var(--sand)' }}>
@@ -28,6 +30,7 @@ export default function Studio() {
       <PageTabs tabs={TABS} value={tab} onChange={setTab} label="Studio" />
       <div className="page" style={{ paddingTop: 'var(--s3)' }}>
         {tab === 'jobs' && <Jobs />}
+        {tab === 'skills' && <SkillLibrary />}
         {tab === 'notebook' && <Notebook />}
         {tab === 'presets' && <Presets kinds={['CST', 'CHEAT']} />}
         {tab === 'prompts' && <Presets kinds={['PROMPT']} />}
@@ -57,6 +60,7 @@ function Jobs() {
           </div>
           <div className="between" style={{ marginTop: 4 }}><span style={{ fontSize: 15, color: 'var(--muted)' }}>{STAGES[j.stage]}</span>
             <button onClick={() => { vibrate(20); db.jobs.update(j.id!, { stage: Math.min(4, j.stage + 1) }) }} className="textbtn">{j.stage === 3 ? 'Delivered' : `To ${STAGES[j.stage + 1].toLowerCase()}`} <Icon name="arrow" size={14} /></button></div>
+          {j.stage >= 1 && <JobTips title={j.title} kind={j.kind} stage={j.stage} />}
         </Tilt>
       ))}
       </div>
@@ -66,6 +70,15 @@ function Jobs() {
       {!!delivered.length && <div style={{ marginTop: 32, maxWidth: 760 }}><h2 className="h-section" style={{ marginBottom: 8 }}>Delivered</h2><div className="rows">{delivered.slice(0, 8).map((j) => <div key={j.id} className="row-item"><span className="t" style={{ flex: 1, color: 'var(--muted)' }}>{j.title}</span><button onClick={() => db.jobs.delete(j.id!)} aria-label="Remove" className="iconbtn"><Icon name="x" size={16} /></button></div>)}</div></div>}
     </div>
   )
+}
+
+/** From the skill library: what might help on this job right now. */
+function JobTips({ title, kind, stage }: { title: string; kind: string; stage: number }) {
+  const design = kind === 'POSTER' || kind === 'DESIGN'
+  const skills = design ? ['design'] : stage === 1 ? ['cine', 'video', 'film'] : ['edit', 'resolve']
+  const items = useSuggest({ skills, text: `${title} ${kind}`, why: `for ${title}` }, 2)
+  if (!items?.length) return null
+  return <div style={{ marginTop: 12 }}><div className="label">From your saves</div><SuggestList items={items} light /></div>
 }
 
 function JobForm({ onDone, count }: { onDone: () => void; count: number }) {

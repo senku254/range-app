@@ -1,5 +1,6 @@
 import { db, type IdeaKind, type IdeaStatus, type ShotSize } from './db'
-import { findLinks, parseEmbed, resolveShort } from './embed'
+import { findLinks, parseEmbed } from './embed'
+import { fetchMeta } from './skills'
 
 export const STATUSES: [IdeaStatus, string][] = [['spark', 'Spark'], ['develop', 'Develop'], ['shoot', 'Shoot'], ['edit', 'Edit'], ['done', 'Wrapped']]
 export const STATUS_LABEL = Object.fromEntries(STATUSES) as Record<IdeaStatus, string>
@@ -23,15 +24,15 @@ export const guessKind = (t: string): IdeaKind =>
   : /design|logo|brand|layout|type/i.test(t) ? 'DESIGN' : 'OTHER'
 
 export async function addRefs(ideaId: number, links: string[], note = '') {
-  const base = await db.ideaItems.where('ideaId').equals(ideaId).count()
+  const base = await nextOrder(ideaId)
   const ids: number[] = []
   for (const [i, url] of links.entries()) {
     const e = parseEmbed(url)
     if (!e) continue
     const itemId = await db.ideaItems.add({ ideaId, kind: 'REF', url: e.url, text: note, done: false, order: base + i, createdAt: Date.now() })
     ids.push(itemId)
-    // pin.it links get swapped for the full pin address once the server has followed them.
-    if (e.short) resolveShort(e.url).then((full) => { if (full) db.ideaItems.update(itemId, { url: full }) })
+    // Fill in the platform's title (and the full address for pin.it links) in the background.
+    fetchMeta(e.url).then((m) => { if (m.title || m.url) db.ideaItems.update(itemId, { ...(m.title ? { title: m.title } : {}), ...(m.url ? { url: m.url } : {}) }) })
   }
   return ids.length
 }
@@ -46,10 +47,17 @@ export async function createIdea(o: { title: string; brief?: string; kind?: Idea
   return id
 }
 
-export const deleteIdea = async (id: number) => {
+/** Deletes a board and its items. A capture it came from goes back to the Ideas inbox. */
+export const deleteIdea = (id: number) => db.transaction('rw', db.ideas, db.ideaItems, db.captures, async () => {
+  const idea = await db.ideas.get(id)
+  if (idea?.captureId) await db.captures.update(idea.captureId, { filed: false, filedTo: undefined })
   await db.ideaItems.where('ideaId').equals(id).delete()
   await db.ideas.delete(id)
-}
+})
+
+/** Next free sort position on a board (counts would collide after a delete). */
+export const nextOrder = async (ideaId: number) =>
+  (await db.ideaItems.where('ideaId').equals(ideaId).toArray()).reduce((m, i) => Math.max(m, i.order), -1) + 1
 
 /** Shots as "SIZE | what" lines, from the AI or typed in bulk. */
 export function parseShotLines(text: string): { size: ShotSize; text: string }[] {

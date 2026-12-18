@@ -10,11 +10,37 @@ import { bodyWeek, dueText, lifeDue } from '../life'
 import { addRefs, STATUS_LABEL } from '../ideas'
 import { findLinks } from '../embed'
 import { RefStrip } from './Ideas'
+import { PractiseCard } from './Skills'
 import { Flame, LevelCard, useGame, XPBar } from '../ui/reward'
 import type { Game } from '../game'
 import type { Idea, IdeaItem } from '../db'
 
 interface FocusRun { startedAt: number; minutes: number; pausedLeft?: number }
+export interface FocusDone { title: string; at: number; ventureTaskId?: number; prevFocus?: { title: string; tag: Tag } }
+
+/**
+ * The one thing is finished: tick the matching RANGE Kit 90-day step, log it, and move the
+ * focus on to the next open step (for RANGE Kit focuses). Returns what changed, for Undo.
+ */
+async function finishFocus(focus: { title: string; tag: Tag }): Promise<{ entry: FocusDone; next?: string }> {
+  const { words } = await import('../skills')
+  const want = words(focus.title)
+  const steps = await db.ventureTasks.orderBy('order').toArray()
+  const overlap = (t: string) => [...words(t)].filter((w) => want.has(w)).length
+  const match = steps.filter((t) => !t.done).map((t) => ({ t, n: overlap(t.title) })).filter((x) => x.n >= Math.min(2, want.size)).sort((a, b) => b.n - a.n)[0]?.t
+  if (match) await db.ventureTasks.update(match.id!, { done: true, doneAt: Date.now() })
+  const entry: FocusDone = { title: focus.title, at: Date.now(), ventureTaskId: match?.id, prevFocus: focus }
+  await setKV('focusDoneLog', [...(await getKV<FocusDone[]>('focusDoneLog', [])).slice(-200), entry])
+  await setKV('focusRun', null)
+  const next = focus.tag === 'VENTURE' ? steps.find((t) => !t.done && t.id !== match?.id)?.title : undefined
+  await setKV('focus', { title: next ?? '', tag: focus.tag })
+  return { entry, next }
+}
+async function undoFinish(entry: FocusDone) {
+  if (entry.ventureTaskId) await db.ventureTasks.update(entry.ventureTaskId, { done: false, doneAt: undefined })
+  await setKV('focusDoneLog', (await getKV<FocusDone[]>('focusDoneLog', [])).filter((d) => d.at !== entry.at))
+  if (entry.prevFocus) await setKV('focus', entry.prevFocus)
+}
 type StepState = 'next' | 'done' | 'live' | 'open' | 'later'
 
 export function useNow(ms = 1000) {
@@ -33,6 +59,8 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   const courtAll = useLiveQuery(() => db.court.orderBy('date').reverse().limit(60).toArray(), [])
   const tasks = useLiveQuery(() => db.tasks.filter((t) => t.date === today || (!t.done && t.date < today)).toArray(), [today])
   const focusToday = useLiveQuery(() => db.focus.where('startedAt').aboveOrEqual(dayStart).count(), [dayStart])
+  const doneLog = useLiveQuery(() => getKV<FocusDone[]>('focusDoneLog', []), [])
+  const markedToday = (doneLog ?? []).filter((d) => d.at >= dayStart)
   const lock = useLiveQuery(() => getKV('monthlyLock', ''), [])
   const focus = useLiveQuery(() => getKV<{ title: string; tag: Tag }>('focus', { title: '', tag: 'VENTURE' }), [])
   const run = useLiveQuery(() => getKV<FocusRun | null>('focusRun', null), [])
@@ -91,7 +119,7 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   const todaysEvents = eventsOn(events, today)
   const liveEvent = todaysEvents.find((e) => !e.allDay && new Date(e.start) <= now && new Date(e.end) > now)
   const courtDone = !!court
-  const focusDone = (focusToday ?? 0) > 0
+  const focusDone = (focusToday ?? 0) > 0 || markedToday.length > 0
   const slateDone = !!tasks?.length && tasks.every((t) => t.done)
   const morning = now.getHours() < 11
   const nextKey = !courtDone && morning ? 'court' : !focusDone ? 'focus' : !slateDone ? 'slate' : 'off'
@@ -123,6 +151,7 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
           </Step>
           <Step n="02" title="One thing" state={states.focus} note={running ? 'In focus' : focusDone ? 'Done today' : `${minutes ?? 30} min`} className={g('c7')}>
             <FocusCard title={focus?.title ?? ''} tag={focus?.tag ?? 'VENTURE'} mmss={mmss} running={running} paused={paused} onToggle={toggleFocus} onReset={() => setKV('focusRun', null)} />
+            {markedToday.length > 0 && <div className="small" style={{ marginTop: 10 }}>Done today: <span style={{ color: 'var(--bone)' }}>{markedToday.map((d) => d.title).join(' · ')}</span></div>}
           </Step>
           <Step n="03" title="Calendar" state={states.calendar} note={liveEvent ? 'Now' : `${todaysEvents.length} today`} className={g('c5')}>
             <AgendaCard cal={cal ?? null} connected={!!hasCal} today={today} now={now} />
@@ -136,6 +165,7 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
           <section className={`reveal ${g('c5')}`} style={{ display: 'grid', gap: 'var(--gap)', alignContent: 'start' }}>
             {!desktop && <div className="label" style={{ marginTop: 8 }}>Also today</div>}
             <LevelCard g={game} />
+            <PractiseCard />
             <KitCard saved={kitSaved ?? 0} now={now} />
             <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <Tile href="#/review" art="review" title={reviewDue ? 'Review due' : 'Review'} sub={reviewDue ?? 'Week · month · quarter'} hot={!!reviewDue} />
@@ -319,8 +349,10 @@ function Step({ n, title, state, note, className = '', children }: { n: string; 
   )
 }
 
-function FocusCard({ title, tag, mmss, running, paused, onToggle, onReset }: { title: string; tag: string; mmss: string; running: boolean; paused: boolean; onToggle: () => void; onReset: () => void }) {
+function FocusCard({ title, tag, mmss, running, paused, onToggle, onReset }: { title: string; tag: Tag; mmss: string; running: boolean; paused: boolean; onToggle: () => void; onReset: () => void }) {
   const [edit, setEdit] = useState(false)
+  const [done, setDone] = useState<{ entry: FocusDone; next?: string } | null>(null)
+  const finish = async () => { vibrate([30, 40, 30]); setDone(await finishFocus({ title, tag })) }
   const [v, setV] = useState(title)
   useEffect(() => setV(title), [title])
   const save = () => { setKV('focus', { title: v.trim(), tag }); setEdit(false) }
@@ -329,8 +361,19 @@ function FocusCard({ title, tag, mmss, running, paused, onToggle, onReset }: { t
       <div aria-hidden="true" className="shout" style={{ position: 'absolute', right: -8, top: -18, fontSize: 120, lineHeight: 1, color: 'rgba(11,11,12,.05)', pointerEvents: 'none' }}>01</div>
       <div className="between">
         <span className="label" style={{ color: 'rgba(11,11,12,.7)' }}>One focus · {tag === 'VENTURE' ? 'RANGE Kit' : tag.toLowerCase()}</span>
-        {!edit && <button onClick={() => setEdit(true)} className="label" style={{ border: 0, background: 'transparent', color: 'rgba(11,11,12,.75)', textDecoration: 'underline', padding: 0 }}>Change</button>}
+        {!edit && <span className="row" style={{ gap: 14 }}>
+          {title && <button onClick={finish} className="label" style={{ border: 0, background: 'transparent', color: '#0B0B0C', textDecoration: 'underline', padding: 0, fontWeight: 700 }}>Mark done</button>}
+          <button onClick={() => setEdit(true)} className="label" style={{ border: 0, background: 'transparent', color: 'rgba(11,11,12,.75)', textDecoration: 'underline', padding: 0 }}>Change</button>
+        </span>}
       </div>
+      {done && (
+        <div className="row" style={{ gap: 10, marginTop: 12, padding: '10px 12px', background: 'rgba(11,11,12,.9)', color: 'var(--bone)', position: 'relative', zIndex: 1, flexWrap: 'wrap' }}>
+          <Icon name="check" size={16} color="var(--fluoro)" sw={2.6} />
+          <span style={{ flex: '1 1 200px', fontSize: 14, lineHeight: 1.4 }}>Done: {done.entry.title}{done.entry.ventureTaskId ? ', ticked in RANGE Kit.' : '.'}{done.next ? ' Next up is below.' : ''}</span>
+          <button className="textbtn" style={{ color: 'var(--fluoro)' }} onClick={async () => { await undoFinish(done.entry); setDone(null) }}>Undo</button>
+          <button className="textbtn quiet" onClick={() => setDone(null)}>OK</button>
+        </div>
+      )}
       {edit ? (
         <form onSubmit={(e) => { e.preventDefault(); save() }} style={{ marginTop: 12 }}>
           <label className="label" htmlFor="focus-title" style={{ color: '#0B0B0C' }}>What's the one thing?</label>

@@ -26,17 +26,20 @@ export interface SleepNight { date: string; hours: number }
 // Life
 export type Cadence = 'monthly' | 'yearly' | 'once'
 export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number }
-export interface Person { id?: number; name: string; every: number; last: string; note: string; createdAt: number }
+/** `log` keeps every check-in date (for rewards); `last` is the latest, for the due date. */
+export interface Person { id?: number; name: string; every: number; last: string; note: string; log?: string[]; createdAt: number }
 export interface Errand { id?: number; title: string; due: string; done: boolean; doneAt?: number; createdAt: number }
 // Idea boards
 export type IdeaKind = 'VIDEO' | 'DESIGN' | 'POSTER' | 'PHOTO' | 'OTHER'
 export type IdeaStatus = 'spark' | 'develop' | 'shoot' | 'edit' | 'done'
 /** One idea grown into a board: brief, moodboard references and a shot list. `spotlight` puts it on Today. */
-export interface Idea { id?: number; title: string; kind: IdeaKind; status: IdeaStatus; brief: string; due: string; spotlight: boolean; captureId?: number; doneAt?: number; createdAt: number }
+export interface Idea { id?: number; title: string; kind: IdeaKind; status: IdeaStatus; brief: string; due: string; spotlight: boolean; captureId?: number; doneAt?: number; prep?: string; createdAt: number }
 export type IdeaItemKind = 'REF' | 'SHOT'
 export type ShotSize = 'WIDE' | 'MED' | 'CU' | 'INSERT' | 'MOVE'
 /** A moodboard reference (a link: Instagram, Pinterest, YouTube, TikTok, an image) or a shot on the list. */
-export interface IdeaItem { id?: number; ideaId: number; kind: IdeaItemKind; url?: string; text: string; size?: ShotSize; done: boolean; doneAt?: number; order: number; createdAt: number }
+export interface IdeaItem { id?: number; ideaId: number; kind: IdeaItemKind; url?: string; text: string; title?: string; size?: ShotSize; done: boolean; doneAt?: number; order: number; createdAt: number }
+/** A tutorial, tip or reference saved to learn from: a reel, TikTok, pin or video, tagged by skill. */
+export interface Save { id?: number; url: string; title: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; tried: number[]; createdAt: number }
 
 class RangeDB extends Dexie {
   tasks!: Table<Task, number>
@@ -60,6 +63,7 @@ class RangeDB extends Dexie {
   errands!: Table<Errand, number>
   ideas!: Table<Idea, number>
   ideaItems!: Table<IdeaItem, number>
+  saves!: Table<Save, number>
   constructor() {
     super('range')
     this.version(1).stores({
@@ -90,6 +94,10 @@ class RangeDB extends Dexie {
     this.version(3).stores({
       ideas: '++id, status, createdAt',
       ideaItems: '++id, ideaId, kind, createdAt',
+    })
+    // v4: skill library (saved tutorials and references)
+    this.version(4).stores({
+      saves: '++id, createdAt',
     })
   }
 }

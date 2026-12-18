@@ -20,6 +20,7 @@ async function snapshot() {
   const [cal, feed] = await Promise.all([getKV<CalCache | null>('calendarCache', null), getKV<FeedCache | null>('feedCache', null)])
   const saved = (id: string) => money.filter((m) => m.kind === 'saved' && m.goalId === id).reduce((a, b) => a + b.amount, 0)
   const bodyLife = await bodyLifeSnapshot()
+  const [ideas, saves] = await Promise.all([db.ideas.filter((i) => i.status !== 'done').toArray(), db.saves.orderBy('createdAt').reverse().limit(60).toArray()])
   return {
     ...bodyLife,
     today,
@@ -37,6 +38,8 @@ async function snapshot() {
     recentCaptures: captures.map((c) => `${c.type}: ${c.text || '(voice note)'}${c.filed ? '' : ' [unsorted]'}`),
     courtLast14Days: court.map((c) => `${c.date} ${c.status}`),
     calendarNext7Days: cal ? cal.events.map((e) => `${e.allDay ? e.start : new Date(e.start).toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.allDay ? ' (all day)' : ''} ${e.title}${e.location ? ` @ ${e.location}` : ''}`) : 'calendar not connected',
+    ideaBoards: ideas.map((i) => `${i.spotlight ? '[SPOTLIGHT] ' : ''}${i.title} (${i.kind.toLowerCase()}, ${i.status}${i.due ? `, for ${i.due}` : ''})${i.brief ? `: ${i.brief.slice(0, 160)}` : ''}`),
+    skillLibrary: saves.map((s) => `${s.title || s.note} [${s.skills.join(', ')}]${s.tip ? ` tip: ${s.tip}` : ''}${s.note && s.title ? ` note: ${s.note}` : ''}${s.tried.length ? ` (tried ${s.tried.length}x)` : ''}`),
     interestHeadlines: (feed?.items ?? []).slice(0, 10).map((i) => `[${i.topic}] ${i.title}`),
   }
 }
@@ -87,6 +90,43 @@ No numbering, headings, preamble or closing line.`
 export async function draftShots(title: string, brief: string, refs: string[], existing: string[]): Promise<string> {
   const text = `IDEA: ${title}\nBRIEF: ${brief || '(none)'}\nREFERENCES: ${refs.length ? refs.join('; ') : '(none)'}${existing.length ? `\nALREADY ON THE LIST (don't repeat): ${existing.join('; ')}` : ''}`
   return gemini([{ text }], SHOTS)
+}
+
+/** Skill tags and a one-line takeaway for a saved tutorial or reference. */
+export async function classifySave(title: string, note: string, url: string): Promise<{ skills: string[]; tip: string }> {
+  const { SKILLS } = await import('./skills')
+  const out = await gemini([{ text: `A filmmaker and designer saved this link to learn from.
+LINK: ${url}
+PLATFORM TITLE: ${title || '(none)'}
+THEIR NOTE: ${note || '(none)'}
+Skills to choose from (ids): ${SKILLS.map((s) => `${s.id} = ${s.label}`).join('; ')}.
+Return JSON only: {"skills": [1 to 3 ids that fit], "tip": "one short line, under 90 characters, on what to take from it or practise, in plain words; empty if you can't tell"}` }])
+  const j = JSON.parse(out.replace(/^```(?:json)?|```$/gm, '').trim()) as { skills?: unknown; tip?: unknown }
+  const ids = new Set(SKILLS.map((s) => s.id))
+  return {
+    skills: Array.isArray(j.skills) ? j.skills.filter((x): x is string => typeof x === 'string' && ids.has(x)).slice(0, 3) : [],
+    tip: typeof j.tip === 'string' ? j.tip.slice(0, 120) : '',
+  }
+}
+
+const PREP = `You are a director of photography and edit lead getting a Nairobi filmmaker ready for a job.
+Use only the idea and the saved references given. Never invent links or claim a reference shows something it doesn't say.
+Write plain text in exactly these three parts, with these headings on their own lines:
+BRIEF
+2 to 4 short lines: what we're making, the look and feel, the one thing that makes it work.
+PRACTISE FIRST
+2 to 4 lines, each starting with the number of a saved reference in square brackets, like [2], then what to practise or copy from it and why it matters for this job. Skip this part's lines if no reference fits, and say so in one line.
+SHOTS
+6 to 12 lines, each exactly "SIZE | what to shoot", SIZE one of WIDE, MED, CU, INSERT, MOVE. Don't repeat shots already on the list.`
+
+/** A prep sheet for a shoot or an edit, built from the idea and the saves that match it. */
+export async function shootPrep(idea: { title: string; brief: string; kind: string; status: string }, refs: string[], saves: string[], shots: string[]): Promise<string> {
+  const text = `IDEA: ${idea.title} (${idea.kind.toLowerCase()}, stage: ${idea.status})
+BRIEF: ${idea.brief || '(none)'}
+ON THE MOODBOARD: ${refs.length ? refs.join('; ') : '(none)'}
+SAVED REFERENCES (numbered): ${saves.length ? saves.map((s, i) => `[${i + 1}] ${s}`).join('; ') : '(none)'}
+SHOTS ALREADY ON THE LIST: ${shots.length ? shots.join('; ') : '(none)'}`
+  return gemini([{ text }], PREP)
 }
 
 const toBase64 = (b: Blob) => new Promise<string>((ok, bad) => {

@@ -193,7 +193,7 @@ function PersonRow({ p, today }: { p: Person; today: string }) {
         <div className="s">{ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : `${ago} days ago`} · every {p.every}d</div>
         {p.note && <div className="s">{p.note}</div>}
       </div>
-      {ago > 0 ? <button className={`btn sm${due ? ' light' : ''}`} onClick={() => { vibrate(20); db.people.update(p.id!, { last: today }) }}>Checked in</button>
+      {ago > 0 ? <button className={`btn sm${due ? ' light' : ''}`} onClick={() => { vibrate(20); db.people.update(p.id!, { last: today, log: [...new Set([...(p.log ?? (p.last >= ymd(new Date(p.createdAt)) ? [p.last] : [])), today])] }) }}>Checked in</button>
         : <span className="meta" style={{ color: 'var(--ochre)' }}>Done</span>}
       <button className="iconbtn" aria-label={`Remove ${p.name}`} onClick={() => db.people.delete(p.id!)}><Icon name="x" size={16} /></button>
     </div>

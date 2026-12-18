@@ -20,6 +20,7 @@ import Palette from './screens/Palette'
 import Ideas from './screens/Ideas'
 import Rewards from './screens/Rewards'
 import { RewardLayer } from './ui/reward'
+import ShareSheet, { readShare } from './screens/ShareSheet'
 
 export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'ideas' | 'body' | 'life' | 'rewards' | 'review' | 'interests' | 'settings' | 'ask'
 const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'ideas', 'body', 'life', 'rewards', 'review', 'interests', 'settings', 'ask']
@@ -42,6 +43,7 @@ export default function App() {
   const [{ route, capture: capFromHash, sub }, setNav] = useState(readHash)
   const [capture, setCapture] = useState(capFromHash)
   const [palette, setPalette] = useState(false)
+  const [shared, setShared] = useState<string | null>(readShare)
   const [menu, setMenu] = useState(false)
   const desktop = useMedia('(min-width: 1100px)')
   const tablet = useMedia('(min-width: 760px)')
@@ -85,7 +87,7 @@ export default function App() {
     today: <Today desktop={tablet} onCapture={openCapture} />,
     ventures: <Ventures />,
     money: <Money />,
-    studio: <Studio />,
+    studio: <Studio sub={sub} />,
     ideas: <Ideas sub={sub} />,
     rewards: <Rewards />,
     body: <Body />,
@@ -114,6 +116,7 @@ export default function App() {
       {menu && <MoreSheet route={route} onClose={() => setMenu(false)} />}
       {capture && <CaptureSheet onClose={closeCapture} />}
       <RewardLayer />
+      {shared !== null && <ShareSheet text={shared} onClose={() => setShared(null)} />}
       {palette && <Palette onClose={() => setPalette(false)} onCapture={() => { setPalette(false); setCapture(true) }} />}
     </div>
   )

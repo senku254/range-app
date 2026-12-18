@@ -6,6 +6,7 @@ import { bodyWeek, parseYmd } from '../life'
 import { Check, Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, Section, useToast } from '../ui/layout'
+import { SuggestList, useSuggest } from './Skills'
 
 const KINDS: [TrainKind, string][] = [['GYM', 'Gym'], ['RUN', 'Run'], ['SKILLS', 'Ball skills'], ['GAME', 'Pickup game'], ['MOBILITY', 'Mobility'], ['OTHER', 'Other']]
 const KIND_LABEL = Object.fromEntries(KINDS) as Record<TrainKind, string>
@@ -106,8 +107,21 @@ function LogSession() {
         <label className="field" style={{ flex: 1.3 }}><span className="label">Day</span><input className="input" type="date" value={date} max={ymd()} onChange={(e) => setDate(e.target.value || ymd())} /></label>
       </div>
       <button className="btn primary cut stamp">Log session</button>
+      {(kind === 'SKILLS' || kind === 'GAME') && <Drills />}
       {toast}
     </form>
+  )
+}
+
+const BALL = { skills: ['ball'], text: 'basketball drills handles shooting footwork', why: 'for ball skills' }
+/** Drills you saved from reels and TikToks, for a ball-skills session. */
+function Drills() {
+  const items = useSuggest(BALL, 3)
+  return (
+    <div>
+      <span className="label">Drills from your saves</span>
+      <div style={{ marginTop: 4 }}><SuggestList items={items} empty="Save drill reels in Studio › Skills (or share them to RANGE) and they show up here." /></div>
+    </div>
   )
 }
 
