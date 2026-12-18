@@ -1,13 +1,13 @@
 import Dexie, { type Table } from 'dexie'
 
 export type Tag = 'BODY' | 'VENTURE' | 'CLIENT' | 'LIFE' | 'STUDIO' | 'TASK'
-export interface Task { id?: number; title: string; tag: Tag; date: string; done: boolean; createdAt: number }
+export interface Task { id?: number; title: string; tag: Tag; date: string; done: boolean; doneAt?: number; createdAt: number }
 export type CaptureType = 'IDEA' | 'TASK' | 'SHOT' | 'POSTER' | 'MONEY' | 'NOTE'
 export interface Capture { id?: number; text: string; type: CaptureType; audio?: Blob; durationSec?: number; createdAt: number; filed: boolean; filedTo?: string }
 export interface FocusSession { id?: number; title: string; startedAt: number; minutes: number }
 export interface CourtDay { date: string; status: 'went' | 'skipped' }
 export interface Gate { id: string; label: string; value: number; target: number; note: string; order: number }
-export interface VentureTask { id?: number; title: string; done: boolean; order: number }
+export interface VentureTask { id?: number; title: string; done: boolean; doneAt?: number; order: number }
 export type MoneyKind = 'spent' | 'earned' | 'saved'
 export interface MoneyEntry { id?: number; kind: MoneyKind; amount: number; note: string; goalId?: string; date: string; createdAt: number }
 export interface Goal { id: string; name: string; target: number | null; note: string; order: number }
@@ -28,6 +28,15 @@ export type Cadence = 'monthly' | 'yearly' | 'once'
 export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number }
 export interface Person { id?: number; name: string; every: number; last: string; note: string; createdAt: number }
 export interface Errand { id?: number; title: string; due: string; done: boolean; doneAt?: number; createdAt: number }
+// Idea boards
+export type IdeaKind = 'VIDEO' | 'DESIGN' | 'POSTER' | 'PHOTO' | 'OTHER'
+export type IdeaStatus = 'spark' | 'develop' | 'shoot' | 'edit' | 'done'
+/** One idea grown into a board: brief, moodboard references and a shot list. `spotlight` puts it on Today. */
+export interface Idea { id?: number; title: string; kind: IdeaKind; status: IdeaStatus; brief: string; due: string; spotlight: boolean; captureId?: number; doneAt?: number; createdAt: number }
+export type IdeaItemKind = 'REF' | 'SHOT'
+export type ShotSize = 'WIDE' | 'MED' | 'CU' | 'INSERT' | 'MOVE'
+/** A moodboard reference (a link: Instagram, Pinterest, YouTube, TikTok, an image) or a shot on the list. */
+export interface IdeaItem { id?: number; ideaId: number; kind: IdeaItemKind; url?: string; text: string; size?: ShotSize; done: boolean; doneAt?: number; order: number; createdAt: number }
 
 class RangeDB extends Dexie {
   tasks!: Table<Task, number>
@@ -49,6 +58,8 @@ class RangeDB extends Dexie {
   bills!: Table<Bill, number>
   people!: Table<Person, number>
   errands!: Table<Errand, number>
+  ideas!: Table<Idea, number>
+  ideaItems!: Table<IdeaItem, number>
   constructor() {
     super('range')
     this.version(1).stores({
@@ -74,6 +85,11 @@ class RangeDB extends Dexie {
       bills: '++id, due',
       people: '++id, last',
       errands: '++id, due, done',
+    })
+    // v3: idea boards (moodboard + shot list), spotlit on Today
+    this.version(3).stores({
+      ideas: '++id, status, createdAt',
+      ideaItems: '++id, ideaId, kind, createdAt',
     })
   }
 }

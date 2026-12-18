@@ -78,6 +78,17 @@ export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'):
   return out || 'No answer came back.'
 }
 
+const SHOTS = `You are a director of photography planning a shoot for a Nairobi filmmaker and designer.
+Write a practical shot list for the idea below: 8 to 14 shots in shooting order, covering establishing, people, details and transitions, and anything the idea's style needs.
+One shot per line, exactly "SIZE | what to shoot, with the move or lens if it matters". SIZE is one of WIDE, MED, CU, INSERT, MOVE.
+No numbering, headings, preamble or closing line.`
+
+/** A first-pass shot list for an idea board, from its title, brief and reference captions. */
+export async function draftShots(title: string, brief: string, refs: string[], existing: string[]): Promise<string> {
+  const text = `IDEA: ${title}\nBRIEF: ${brief || '(none)'}\nREFERENCES: ${refs.length ? refs.join('; ') : '(none)'}${existing.length ? `\nALREADY ON THE LIST (don't repeat): ${existing.join('; ')}` : ''}`
+  return gemini([{ text }], SHOTS)
+}
+
 const toBase64 = (b: Blob) => new Promise<string>((ok, bad) => {
   const r = new FileReader()
   r.onload = () => ok(String(r.result).split(',')[1] ?? '')

@@ -14,6 +14,13 @@ export const TOPICS: { id: string; label: string }[] = [
 ]
 export const DEFAULT_TOPICS = ['f1', 'nba', 'film', 'gear', 'bikes', 'tech']
 
+/** Interests you add yourself are stored in the same list as `q:<words>` and read as a news search. */
+export const CUSTOM = 'q:'
+export const isCustom = (id: string) => id.startsWith(CUSTOM)
+export const customLabel = (id: string) => id.slice(CUSTOM.length)
+export const MAX_CUSTOM = 8
+export const topicLabel = (id: string) => isCustom(id) ? customLabel(id) : TOPICS.find((t) => t.id === id)?.label ?? id
+
 const STALE = 15 * 60 * 1000
 const apiError = async (r: Response) => {
   const ct = r.headers.get('content-type') ?? ''
@@ -44,12 +51,14 @@ export function refreshCalendar(force = false): Promise<string | null> {
 
 export async function refreshFeeds(topics: string[], force = false): Promise<string | null> {
   const key = [...topics].sort().join(',')
+  const builtIn = topics.filter((t) => !isCustom(t)).sort().join(',')
+  const queries = topics.filter(isCustom).slice(0, MAX_CUSTOM).map(customLabel)
   const cache = await getKV<FeedCache | null>('feedCache', null)
   if (!force && cache && cache.topics === key && Date.now() - cache.fetchedAt < STALE) return null
   if (!navigator.onLine) return "You're offline. Showing the last saved stories."
   if (!key) { await setKV('feedCache', { fetchedAt: Date.now(), topics: '', items: [], failed: [] }); return null }
   try {
-    const r = await fetch(`/api/feeds?topics=${encodeURIComponent(key)}`)
+    const r = await fetch(`/api/feeds?topics=${encodeURIComponent(builtIn)}${queries.map((q) => `&q=${encodeURIComponent(q)}`).join('')}`)
     if (!r.ok) return await apiError(r)
     const j = await r.json() as Omit<FeedCache, 'topics'>
     await setKV('feedCache', { ...j, topics: key })

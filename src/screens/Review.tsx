@@ -93,7 +93,7 @@ export default function Review() {
   const c = CADENCE[period]
 
   const save = async () => {
-    await setKV(`review:${r.key}`, draft)
+    await setKV(`review:${r.key}`, { ...draft, savedOn: draft.savedOn || ymd() })
     // The forward-looking answer becomes the next focus or lock, so the review feeds Today.
     if (period === 'week' && draft.next?.trim()) await setKV('focus', { title: draft.next.trim(), tag: 'VENTURE' })
     if (period === 'month' && draft.next?.trim()) await setKV('monthlyLock', draft.next.trim())

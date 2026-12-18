@@ -3,14 +3,16 @@ import { db, type CaptureType } from '../db'
 import { vibrate, ymd } from '../lib'
 import { Icon } from '../ui/bits'
 import { transcribe, aiErrorText } from '../ai'
+import { createIdea, ideaFromText } from '../ideas'
 
 const TYPES: CaptureType[] = ['IDEA', 'TASK', 'SHOT', 'POSTER', 'MONEY', 'NOTE']
 const RULES: [RegExp, CaptureType, string][] = [
+  [/instagram\.com|pinterest\.|pin\.it\/|moodboard|mood board/i, 'IDEA', 'Ideas › a new board'],
   [/poster|76ers|sixers|nba|grunge|cutout|bosslogic/i, 'POSTER', 'Studio › Notebook › Posters'],
   [/shot|frame|lens|light|grade|footage|b-?roll|dolly|shoot/i, 'SHOT', 'Studio › Notebook › Shots'],
   [/kes|ksh|paid|spent|bought|m-?pesa|payout|save|\d{3,}/i, 'MONEY', 'Money'],
   [/call|email|send|buy|book|register|finish|fix|todo|remind/i, 'TASK', "Today's slate"],
-  [/idea|what if|maybe|business|brand|range kit|clancy/i, 'IDEA', 'Ventures › Ideas'],
+  [/idea|what if|maybe|business|brand|range kit|clancy|concept|postcard|reel/i, 'IDEA', 'Ideas › inbox'],
 ]
 const guess = (t: string) => RULES.find(([r]) => r.test(t))
 
@@ -24,6 +26,7 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [heard, setHeard] = useState(false)
+  const [spot, setSpot] = useState(false)
   const chunks = useRef<Blob[]>([])
   const started = useRef(0)
   const pending = useRef<Promise<string> | null>(null)
@@ -69,6 +72,7 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
     const id = await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask, filedTo: isTask ? 'Slate' : undefined })
     // Saved before the transcript came back: let it land on the capture when it arrives.
     if (audio && busy && pending.current) pending.current.then((t) => { if (t) db.captures.update(id, { text: text.trim() ? `${text.trim()}\n${t}` : t }) }).catch(() => {})
+    if (type === 'IDEA' && spot) await createIdea({ ...ideaFromText(text.trim() || 'Voice idea'), spotlight: true, captureId: id })
     if (isTask && text.trim()) await db.tasks.add({ title: text.trim(), tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() })
     vibrate([30, 40, 30]); onClose()
   }
@@ -97,6 +101,15 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
           <span className="mono" style={{ fontSize: 12.5, color: 'var(--muted)' }}>{rec ? `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` : busy ? 'TRANSCRIBING…' : audio ? `VOICE · ${secs}s${heard ? ' · TEXT ADDED' : ''}` : 'VOICE'}</span>
           <button onClick={toggleRec} aria-label={rec ? 'Stop recording' : 'Record a voice note'} style={{ width: 44, height: 44, border: 0, borderRadius: '50%', background: rec ? 'var(--red)' : '#2A2C30', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={rec ? 'stop' : 'mic'} size={18} sw={2.2} /></button>
         </div>
+        {type === 'IDEA' && (
+          <button type="button" onClick={() => setSpot(!spot)} aria-pressed={spot} className="row" style={{ gap: 14, padding: '12px 14px', border: `1.5px solid ${spot ? 'var(--fluoro)' : 'var(--line)'}`, background: spot ? 'rgba(228,255,26,.08)' : 'transparent', textAlign: 'left' }}>
+            <span className={`check${spot ? ' on' : ''}`}>{spot && <Icon name="check" size={14} color="#0B0B0C" sw={3} />}</span>
+            <span className="stack" style={{ gap: 2 }}>
+              <span style={{ fontSize: 16, fontWeight: 650, color: spot ? 'var(--fluoro)' : 'var(--bone)' }}>Spotlight on Today</span>
+              <span className="small">Opens an idea board for it, pinned to the top of Today. Links you paste go on its moodboard.</span>
+            </span>
+          </button>
+        )}
         {err && <div style={{ color: 'var(--orange)', fontSize: 15 }}>{err}</div>}
         <button onClick={save} className="btn primary cut stamp" style={{ height: 56, fontSize: 16 }}>File it</button>
       </div>

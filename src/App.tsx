@@ -17,13 +17,17 @@ import AskPanel from './screens/AskPanel'
 import CaptureSheet from './screens/CaptureSheet'
 import Boundary from './ui/Boundary'
 import Palette from './screens/Palette'
+import Ideas from './screens/Ideas'
+import Rewards from './screens/Rewards'
+import { RewardLayer } from './ui/reward'
 
-export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'body' | 'life' | 'review' | 'interests' | 'settings' | 'ask'
-const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'body', 'life', 'review', 'interests', 'settings', 'ask']
-const readHash = (): { route: Route; capture: boolean } => {
-  const h = location.hash.replace('#/', '')
+export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'ideas' | 'body' | 'life' | 'rewards' | 'review' | 'interests' | 'settings' | 'ask'
+const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'ideas', 'body', 'life', 'rewards', 'review', 'interests', 'settings', 'ask']
+/** `#/ideas/12` opens board 12: the part after the route is passed to the screen. */
+const readHash = (): { route: Route; capture: boolean; sub?: string } => {
+  const [h, sub] = location.hash.replace('#/', '').split('/')
   if (h === 'capture') return { route: 'today', capture: true }
-  return { route: (ROUTES.includes(h as Route) ? h : 'today') as Route, capture: false }
+  return { route: (ROUTES.includes(h as Route) ? h : 'today') as Route, capture: false, sub }
 }
 
 function useMedia(q: string) {
@@ -35,7 +39,7 @@ function useMedia(q: string) {
 export const go = (r: Route) => { location.hash = `#/${r}` }
 
 export default function App() {
-  const [{ route, capture: capFromHash }, setNav] = useState(readHash)
+  const [{ route, capture: capFromHash, sub }, setNav] = useState(readHash)
   const [capture, setCapture] = useState(capFromHash)
   const [palette, setPalette] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -82,6 +86,8 @@ export default function App() {
     ventures: <Ventures />,
     money: <Money />,
     studio: <Studio />,
+    ideas: <Ideas sub={sub} />,
+    rewards: <Rewards />,
     body: <Body />,
     life: <Life />,
     review: <Review />,
@@ -97,7 +103,7 @@ export default function App() {
       {tablet && <Sidebar route={route} onCapture={openCapture} onPalette={() => setPalette(true)} />}
       <main style={{ flex: 1, minWidth: 0, position: 'relative', zIndex: 1, paddingBottom: tablet ? 0 : 110, background: route === 'studio' ? 'var(--umber)' : undefined }}>
         {!tablet && <TopBar route={route} onMenu={() => setMenu(true)} />}
-        <div key={route} className="rise"><Boundary>{screen}</Boundary></div>
+        <div key={`${route}/${sub ?? ''}`} className="rise"><Boundary>{screen}</Boundary></div>
       </main>
       {desktop && route === 'today' && (
         <aside style={{ width: 360, flexShrink: 0, borderLeft: '1px solid var(--line2)', padding: '32px 24px', position: 'sticky', top: 0, height: '100dvh', zIndex: 2, display: 'flex', background: 'var(--carbon)' }}>
@@ -107,6 +113,7 @@ export default function App() {
       {!tablet && <BottomNav route={route} onCapture={openCapture} />}
       {menu && <MoreSheet route={route} onClose={() => setMenu(false)} />}
       {capture && <CaptureSheet onClose={closeCapture} />}
+      <RewardLayer />
       {palette && <Palette onClose={() => setPalette(false)} onCapture={() => { setPalette(false); setCapture(true) }} />}
     </div>
   )
@@ -117,10 +124,12 @@ const NAV: { r: Route; label: string; icon: string; art?: string; sub?: string }
   { r: 'ventures', label: 'Ventures', icon: 'ventures', art: 'ventures' },
   { r: 'money', label: 'Money', icon: 'money', art: 'kit' },
   { r: 'studio', label: 'Studio', icon: 'studio', art: 'studio' },
+  { r: 'ideas', label: 'Ideas', icon: 'idea', art: 'notebook', sub: 'Boards, moodboards, shot lists' },
   { r: 'body', label: 'Body', icon: 'body', art: 'body', sub: 'Training, habits, sleep' },
   { r: 'life', label: 'Life', icon: 'life', art: 'life', sub: 'Bills, errands, people' },
+  { r: 'rewards', label: 'Rewards', icon: 'trophy', art: 'wake', sub: 'Level, streak, badges' },
   { r: 'review', label: 'Review', icon: 'book', art: 'review', sub: 'Week, month, quarter' },
-  { r: 'interests', label: 'Interests', icon: 'spark', art: 'interests', sub: 'F1, NBA, film, gear' },
+  { r: 'interests', label: 'Interests', icon: 'spark', art: 'interests', sub: 'F1, NBA, film + your own' },
   { r: 'settings', label: 'Settings', icon: 'settings', sub: 'Day, AI, sync, backup' },
 ]
 
@@ -188,7 +197,7 @@ function Sidebar({ route, onCapture, onPalette }: { route: Route; onCapture: () 
   useEffect(() => { getKV('monthlyLock', '').then(setLock) }, [route])
   const link = (n: typeof NAV[number], i: number) => (
     <a key={n.r} href={`#/${n.r}`} aria-current={route === n.r ? 'page' : undefined} className="side-link">
-      <Icon name={n.icon} size={19} color={route === n.r ? '#0B0B0C' : 'var(--dim)'} />{n.label}<span className="k">{i + 1}</span>
+      <Icon name={n.icon} size={19} color={route === n.r ? '#0B0B0C' : 'var(--dim)'} />{n.label}{i < 9 && <span className="k">{i + 1}</span>}
     </a>
   )
   return (
@@ -198,11 +207,11 @@ function Sidebar({ route, onCapture, onPalette }: { route: Route; onCapture: () 
         <Icon name="search" size={17} /><span style={{ flex: 1, textAlign: 'left' }}>Search or ask</span><span className="mono" style={{ fontSize: 11, border: '1px solid var(--line)', padding: '2px 6px' }}>CTRL K</span>
       </button>
       <button onClick={onCapture} className="btn primary stamp" style={{ marginBottom: 14, justifyContent: 'flex-start', gap: 10 }}><Icon name="plus" size={17} color="#0B0B0C" sw={2.6} />Capture<span className="mono" style={{ marginLeft: 'auto', fontSize: 11, fontStyle: 'normal', opacity: .6 }}>N</span></button>
-      {NAV.slice(0, 4).map(link)}
+      {NAV.slice(0, 5).map(link)}
       <div className="label side-group">You</div>
-      {NAV.slice(4, 6).map((n, i) => link(n, i + 4))}
+      {NAV.slice(5, 8).map((n, i) => link(n, i + 5))}
       <div className="label side-group">Look back</div>
-      {NAV.slice(6).map((n, i) => link(n, i + 6))}
+      {NAV.slice(8).map((n, i) => link(n, i + 8))}
       <a href="#/ask" aria-current={route === 'ask' ? 'page' : undefined} className="side-link"><Icon name="spark" size={19} color={route === 'ask' ? '#0B0B0C' : 'var(--ochre)'} />Ask RANGE</a>
       <div style={{ flex: 1, minHeight: 20 }} />
       <a href="#/review" className="card cut" style={{ color: 'inherit' }}>
