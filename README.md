@@ -23,7 +23,7 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
 - **Ask RANGE**: Gemini answers from your own records only. A rule-based briefing still works offline.
 - **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
 - **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics, plus up to 8 of your own (any words: a team, a camera, a director), read from Google News.
-- **Review**: week, month and quarter, following the RANGE Kit review cadence.
+- **Review**: week, month and quarter, following the RANGE Kit review cadence. The week and month add a Money part: days under the cap, where it went against last time, habits (what the Uber bodas cost over the matatu, snacks, fees), what went into pots, the kit fund pace, and tips worked out from your own numbers. "Draft with AI" gets the same numbers and adds one money tip.
 - **Body**: weekly sessions (court counts by itself), training log, habits and sleep.
 - **Life**: errands and check-ins with people. Bills moved to Money → Plan.
 

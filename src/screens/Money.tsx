@@ -5,7 +5,7 @@ import { addDays, kes, monthName, monthShort, vibrate, ymd } from '../lib'
 import { daysBetween, dueText, parseYmd } from '../life'
 import {
   CATEGORIES, DEFAULT_FULIZA, DEFAULT_PLAN, DEFAULT_PRESETS, coolingLeft, envTone, envelope, getFuliza, getPlan, getPresets,
-  currentPayday, inPaydayWindow, isEveryday, payBill, paydayLines, potBalance, potMonthly, potStatus, potTarget, sourceLabel,
+  currentPayday, habitLines, inPaydayWindow, isEveryday, payBill, paydayLines, potBalance, potMonthly, potStatus, potTarget, sourceLabel,
   type Category, type Fuliza, type MoneyPlan, type Preset,
 } from '../money'
 import { Icon, Seg } from '../ui/bits'
@@ -198,21 +198,13 @@ function CloseWeek({ entries, cap }: { entries: MoneyEntry[]; cap: number }) {
 function Habits({ entries }: { entries: MoneyEntry[] }) {
   const month = ymd().slice(0, 7)
   const rows = entries.filter((m) => m.kind === 'spent' && m.date.startsWith(month))
-  const by = new Map<string, { n: number; total: number; extra: number }>()
-  for (const m of rows) {
-    const key = m.preset ?? (/snack|juice|soda|crisps/i.test(m.note) ? 'Snacks' : /uber|bolt|boda/i.test(m.note) ? 'Uber boda' : null)
-    if (!key) continue
-    const r = by.get(key) ?? { n: 0, total: 0, extra: 0 }
-    r.n++; r.total += m.amount; if (m.alt !== undefined) r.extra += Math.max(0, m.amount - m.alt)
-    by.set(key, r)
-  }
   const fees = rows.filter((m) => m.category === 'Fees').reduce((a, b) => a + b.amount, 0)
-  const list = [...by.entries()].sort((a, b) => b[1].total - a[1].total)
+  const list = habitLines(rows)
   return (
     <div className="card rows">
-      {list.map(([k, r]) => (
-        <div key={k} className="kv">
-          <span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>{k} <span className="small">× {r.n}</span></span>{r.extra > 0 && <span className="small" style={{ color: 'var(--orange)' }}>KES {kes(r.extra)} more than the matatu would have cost</span>}</span>
+      {list.map((r) => (
+        <div key={r.key} className="kv">
+          <span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>{r.key} <span className="small">× {r.n}</span></span>{r.extra > 0 && <span className="small" style={{ color: 'var(--orange)' }}>KES {kes(r.extra)} more than the matatu would have cost</span>}</span>
           <span className="mono">{kes(r.total)}</span>
         </div>
       ))}
