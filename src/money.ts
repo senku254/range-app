@@ -42,7 +42,8 @@ export const DEFAULT_PRESETS: Preset[] = [
 ]
 export const getPresets = () => getKV<Preset[]>('moneyPresets', DEFAULT_PRESETS)
 
-export interface Fuliza { limit: number; owed: number; due?: string; updatedAt?: number }
+/** `asOf` is the day the owed figure is true for, so an older text can't bring back a debt you've cleared. */
+export interface Fuliza { limit: number; owed: number; due?: string; asOf?: string; updatedAt?: number }
 export const DEFAULT_FULIZA: Fuliza = { limit: 1600, owed: 0 }
 export const getFuliza = () => getKV<Fuliza>('fuliza', DEFAULT_FULIZA)
 
@@ -135,9 +136,11 @@ export function nextPayday(day: number, from = new Date()) {
   const t = at(from.getFullYear(), from.getMonth())
   return ymd(t) >= ymd(from) ? t : at(from.getFullYear(), from.getMonth() + 1)
 }
+/** The payday that's open now: the one just gone for six days after it, otherwise the next one. */
+export const currentPayday = (day: number, now = new Date()) => nextPayday(day, addDays(now, -6))
 /** Payday window: from 3 days before payday to 6 days after, until the split is done. */
 export function inPaydayWindow(day: number, now = new Date()) {
-  const next = nextPayday(day, addDays(now, -6))
+  const next = currentPayday(day, now)
   const d = daysBetween(ymd(now), ymd(next))
   return d <= 3 && d >= -6 ? ymd(next).slice(0, 7) : null
 }
@@ -260,24 +263,41 @@ function parseOne(t: string): MpesaTx {
   return { ...base, kind: 'unknown', amount: money(m?.[1]), payee: '' }
 }
 
+/**
+ * The code a text is logged under. A Fuliza notice can carry the same code as the payment it funded,
+ * so its fee line gets its own code and doesn't hide the payment.
+ */
+export const txKey = (tx: MpesaTx) => tx.kind === 'fuliza' || tx.kind === 'fuliza-repay' ? `${tx.code}-fz` : tx.code
+
 /** Codes already logged, so a text shared twice isn't counted twice. */
 export async function knownCodes(codes: string[]) {
   const rows = await db.money.where('code').anyOf(codes).toArray()
   return new Set(rows.map((r) => r.code!))
 }
 
+/** The day a Fuliza figure is true for. Draw notices carry no date, but Fuliza is due 30 days after the draw. */
+const fulizaAsOf = (tx: MpesaTx) => tx.kind === 'fuliza' && tx.fuliza?.due ? ymd(addDays(parseYmd(tx.fuliza.due), -30)) : tx.date
+
 export interface ImportRow { tx: MpesaTx; as: 'spend' | 'income' | 'save' | 'unsave' | 'skip'; category: Category; source: Source; goalId: string; big: boolean }
 
-/** Logs the rows you kept, with fees as their own Fees line and Fuliza kept up to date. */
+/**
+ * Logs the rows you kept, with fees as their own Fees line and Fuliza kept up to date.
+ * Texts already logged, or pasted twice in one go, are skipped.
+ */
 export async function importMpesa(rows: ImportRow[]) {
   const now = Date.now()
+  const seen = await knownCodes(rows.map((r) => txKey(r.tx)))
   let fz: Fuliza | null = null
   for (const r of rows) {
     const { tx } = r
+    const key = txKey(tx)
+    if (seen.has(key)) continue
+    seen.add(key)
     if (tx.fuliza) {
       fz = fz ?? await getFuliza()
-      fz = { ...fz, owed: tx.fuliza.owed, due: tx.fuliza.owed ? tx.fuliza.due ?? fz.due : undefined, updatedAt: now }
-      if (tx.fuliza.fee) await db.money.add({ kind: 'spent', amount: tx.fuliza.fee, note: 'Fuliza access fee', payee: 'Fuliza', category: 'Fees', code: tx.code, date: tx.date, createdAt: now })
+      const asOf = fulizaAsOf(tx)
+      if (asOf >= (fz.asOf ?? '')) fz = { ...fz, owed: tx.fuliza.owed, due: tx.fuliza.owed ? tx.fuliza.due ?? fz.due : undefined, asOf, updatedAt: now }
+      if (tx.fuliza.fee) await db.money.add({ kind: 'spent', amount: tx.fuliza.fee, note: 'Fuliza access fee', payee: 'Fuliza', category: 'Fees', code: key, date: tx.date, createdAt: now })
       continue
     }
     if (r.as === 'skip') continue
@@ -296,9 +316,12 @@ export async function importMpesa(rows: ImportRow[]) {
 
 /* ───────────── bills and the wishlist ───────────── */
 
-/** Marks a bill paid: logs it as a Bills spend and moves it to its next date (or removes a one-off or a finished loan). */
+/**
+ * Marks a bill paid: logs it as a Bills spend (unless the bill is set not to, because its M-Pesa text logs it)
+ * and moves it to its next date, or removes a one-off or a finished loan.
+ */
 export async function payBill(b: Bill, today = ymd()) {
-  await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, payee: b.name, category: 'Bills', date: today, createdAt: Date.now() })
+  if (b.logToMoney !== false) await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, payee: b.name, category: 'Bills', date: today, createdAt: Date.now() })
   const next = nextDue(b.due, b.cadence)
   if (b.cadence === 'once' || (b.ends && next > b.ends)) await db.bills.delete(b.id!)
   else await db.bills.update(b.id!, { due: next })

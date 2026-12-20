@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV, KIT_PATH, setKV, type Bill, type BoardItem, type Cadence, type Goal, type MoneyEntry } from '../db'
 import { addDays, kes, monthName, monthShort, vibrate, ymd } from '../lib'
 import { daysBetween, dueText, parseYmd } from '../life'
 import {
   CATEGORIES, DEFAULT_FULIZA, DEFAULT_PLAN, DEFAULT_PRESETS, coolingLeft, envTone, envelope, getFuliza, getPlan, getPresets,
-  inPaydayWindow, isEveryday, nextPayday, payBill, paydayLines, potBalance, potMonthly, potStatus, potTarget, sourceLabel,
+  currentPayday, inPaydayWindow, isEveryday, payBill, paydayLines, potBalance, potMonthly, potStatus, potTarget, sourceLabel,
   type Category, type Fuliza, type MoneyPlan, type Preset,
 } from '../money'
 import { Icon, Seg } from '../ui/bits'
@@ -44,7 +44,7 @@ export default function Money({ sub }: { sub?: string }) {
         {plan === null && <Setup />}
         {tab === 'week' && entries && env && <Week entries={entries} cap={cap} />}
         {tab === 'pots' && entries && <Pots entries={entries} cap={cap} />}
-        {tab === 'plan' && entries && <PlanTab entries={entries} plan={plan ?? DEFAULT_PLAN} />}
+        {tab === 'plan' && entries && plan !== undefined && <PlanTab entries={entries} plan={plan ?? DEFAULT_PLAN} />}
         {tab === 'wishlist' && entries && <Wishlist entries={entries} />}
         {tab === 'month' && entries && <Month entries={entries} />}
       </div>
@@ -165,11 +165,14 @@ function Week({ entries, cap }: { entries: MoneyEntry[]; cap: number }) {
   )
 }
 
-/** Sunday (or Monday, for last week): close the week and sweep what's left to the kit fund. */
+/**
+ * Sunday evening (or Monday and Tuesday, for last week): close the week and sweep what's left to the kit fund.
+ * Not earlier on Sunday, so the day's spending is in before the sweep is worked out.
+ */
 function CloseWeek({ entries, cap }: { entries: MoneyEntry[]; cap: number }) {
   const now = new Date()
   const day = now.getDay()
-  const target = day === 0 ? ymd(now) : day === 1 || day === 2 ? ymd(addDays(now, -day)) : null
+  const target = day === 0 && now.getHours() >= 18 ? ymd(now) : day === 1 || day === 2 ? ymd(addDays(now, -day)) : null
   const env = target ? envelope(entries, cap, target) : null
   const closed = useLiveQuery(() => getKV<string[]>('weeksClosed', []), [])
   if (!env || !closed || closed.includes(env.days[0])) return null
@@ -182,7 +185,7 @@ function CloseWeek({ entries, cap }: { entries: MoneyEntry[]; cap: number }) {
   return (
     <Section className="c12" label={`Week of ${short(env.days[0])} · money check-in`} title={env.left >= 0 ? `KES ${kes(env.spent)} of ${kes(env.weekCap)}. Under the cap.` : `KES ${kes(env.spent)} of ${kes(env.weekCap)}. Over by ${kes(-env.left)}.`}>
       <div className="card cut" style={{ borderColor: env.left >= 0 ? 'var(--fluoro)' : 'var(--orange)' }}>
-        <p className="body" style={{ margin: 0 }}>{left ? `KES ${kes(left)} is left in the envelope. Sweep it to the kit fund and it counts toward the first 2-light kit.` : 'Nothing left to sweep this time. A new envelope starts Monday.'}</p>
+        <p className="body" style={{ margin: 0 }}>{left ? `KES ${kes(left)} is left in the envelope. Sweep it to the kit fund and it counts toward the first 2-light kit.${day === 0 ? ' Log anything else from today first.' : ''}` : 'Nothing left to sweep this time. A new envelope starts Monday.'}</p>
         <div className="row" style={{ gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
           {left > 0 && <button className="btn primary" onClick={() => close(true)}>Sweep KES {kes(left)} to the kit fund</button>}
           <button className="btn" onClick={() => close(false)}>{left ? 'Keep it on M-Pesa' : 'Close the week'}</button>
@@ -228,12 +231,12 @@ function FulizaCard({ f }: { f: Fuliza }) {
       <div style={{ marginTop: 10 }}><Seg pct={f.owed / f.limit * 100} h={6} color="var(--orange)" /></div>
       <p className="small" style={{ margin: '10px 0 0' }}>{f.owed ? 'Fuliza charges every day it stays open. Clearing it comes before any spending above the cap.' : 'Clear. Keep it that way: Fuliza fees are money for nothing.'}</p>
       {edit ? (
-        <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={async (e) => { e.preventDefault(); await setKV('fuliza', { ...f, owed: num(owed), updatedAt: Date.now() }); setEdit(false) }}>
+        <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={async (e) => { e.preventDefault(); await setKV('fuliza', { ...f, owed: num(owed), asOf: ymd(), updatedAt: Date.now() }); setEdit(false) }}>
           <input className="input" aria-label="Fuliza owed" inputMode="numeric" value={owed} onChange={(e) => setOwed(e.target.value)} style={{ maxWidth: 140 }} /><button className="btn sm light">Save</button>
         </form>
       ) : (
         <div className="row" style={{ gap: 8, marginTop: 12 }}>
-          {f.owed > 0 && <button className="btn sm light" onClick={() => setKV('fuliza', { ...f, owed: 0, due: undefined, updatedAt: Date.now() })}>Paid it off</button>}
+          {f.owed > 0 && <button className="btn sm light" onClick={() => setKV('fuliza', { ...f, owed: 0, due: undefined, asOf: ymd(), updatedAt: Date.now() })}>Paid it off</button>}
           <button className="btn sm" onClick={() => { setOwed(String(f.owed)); setEdit(true) }}>Correct it</button>
         </div>
       )}
@@ -286,7 +289,7 @@ function PotCard({ p, balance, target }: { p: Goal; balance: number; target: num
   const [edit, setEdit] = useState(false)
   const st = potStatus(p, balance, target)
   const interest = p.rate ? balance * p.rate / 100 / 12 : 0
-  if (edit) return <PotForm p={p} onDone={() => setEdit(false)} />
+  if (edit) return <PotForm p={p} balance={balance} onDone={() => setEdit(false)} />
   return (
     <div className="card cut">
       <div className="between" style={{ alignItems: 'flex-start', gap: 8 }}>
@@ -304,7 +307,7 @@ function PotCard({ p, balance, target }: { p: Goal; balance: number; target: num
   )
 }
 
-function PotForm({ p, onDone }: { p: Goal; onDone: () => void }) {
+function PotForm({ p, balance, onDone }: { p: Goal; balance: number; onDone: () => void }) {
   const [name, setName] = useState(p.name)
   const [target, setTarget] = useState(p.target ? String(p.target) : '')
   const [by, setBy] = useState(p.by?.slice(0, 7) ?? '')
@@ -317,6 +320,13 @@ function PotForm({ p, onDone }: { p: Goal; onDone: () => void }) {
     await db.goals.update(p.id, { name: name.trim() || p.name, target: p.auto ? p.target : num(target) || null, by: by ? ymd(new Date(y, m - 1, 1)) : undefined, monthly: num(monthly) || undefined, home: home.trim() || undefined, rate: Number(rate) || undefined })
     onDone()
   }
+  // Deleting a pot with money in it would hide that money, so it has to be moved out first.
+  const remove = async () => {
+    await db.transaction('rw', db.goals, db.board, async () => {
+      await db.board.toCollection().modify((b) => { if (b.potId === p.id) delete b.potId })
+      await db.goals.delete(p.id)
+    })
+  }
   const f = (label: string, v: string, set: (v: string) => void, extra: Partial<React.InputHTMLAttributes<HTMLInputElement>> = {}) =>
     <label className="field" style={{ flex: 1, minWidth: 120 }}><span className="label">{label}</span><input className="input" value={v} onChange={(e) => set(e.target.value)} {...extra} /></label>
   return (
@@ -328,7 +338,9 @@ function PotForm({ p, onDone }: { p: Goal; onDone: () => void }) {
       <div className="row" style={{ gap: 8 }}>
         <button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn light" style={{ flex: 2 }}>Save</button>
       </div>
-      {!['kit', 'reserve', 'emergency'].includes(p.id) && <button type="button" className="textbtn quiet" onClick={() => db.goals.delete(p.id)}>Delete this pot</button>}
+      {!['kit', 'reserve', 'emergency'].includes(p.id) && (balance === 0
+        ? <button type="button" className="textbtn quiet" onClick={remove}>Delete this pot</button>
+        : <p className="small" style={{ margin: 0 }}>To delete this pot, move its KES {kes(balance)} to another pot or back to M-Pesa first.</p>)}
     </form>
   )
 }
@@ -367,8 +379,9 @@ function Payday({ entries, plan }: { entries: MoneyEntry[]; plan: MoneyPlan }) {
   const pots = useLiveQuery(() => db.goals.orderBy('order').toArray(), []) ?? []
   const done = useLiveQuery(() => getKV<string[]>('paydaysDone', []), [])
   const windowMonth = inPaydayWindow(plan.payday)
-  const next = nextPayday(plan.payday)
-  const month = windowMonth ?? ymd(next).slice(0, 7)
+  // One payday for the whole card, so a salary logged on the 30th still counts on the 2nd.
+  const next = currentPayday(plan.payday)
+  const month = ymd(next).slice(0, 7)
   // The plan covers the month after payday: a December 30th salary pays for January.
   const covers = ymd(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1)).slice(0, 7)
   const salaryIn = entries.find((m) => m.kind === 'earned' && m.source === 'salary' && daysBetween(m.date, ymd(next)) <= 8 && daysBetween(m.date, ymd(next)) >= -8)
@@ -378,12 +391,21 @@ function Payday({ entries, plan }: { entries: MoneyEntry[]; plan: MoneyPlan }) {
   const rest = salary - assigned
   const [restTo, setRestTo] = useState('emergency')
   const isDone = !!done?.includes(month)
+  const busy = useRef(false)
   const confirm = async () => {
-    const createdAt = Date.now()
-    for (const l of lines) if (l.kind === 'pot' && l.goalId) await db.money.add({ kind: 'saved', amount: l.amount, goalId: l.goalId, note: `Payday ${monthName(parseYmd(`${month}-01`))}`, date: ymd(), createdAt })
-    if (rest > 0) await db.money.add({ kind: 'saved', amount: rest, goalId: restTo, note: `Payday ${monthName(parseYmd(`${month}-01`))}: the rest`, date: ymd(), createdAt })
-    await setKV('paydaysDone', [...(done ?? []).slice(-24), month])
-    vibrate([30, 40, 30, 40, 60])
+    if (busy.current) return
+    busy.current = true
+    try {
+      const createdAt = Date.now()
+      await db.transaction('rw', db.money, db.kv, async () => {
+        const marked = await getKV<string[]>('paydaysDone', [])
+        if (marked.includes(month)) return
+        for (const l of lines) if (l.kind === 'pot' && l.goalId) await db.money.add({ kind: 'saved', amount: l.amount, goalId: l.goalId, note: `Payday ${monthName(parseYmd(`${month}-01`))}`, date: ymd(), createdAt })
+        if (rest > 0) await db.money.add({ kind: 'saved', amount: rest, goalId: restTo, note: `Payday ${monthName(parseYmd(`${month}-01`))}: the rest`, date: ymd(), createdAt })
+        await setKV('paydaysDone', [...marked.slice(-24), month])
+      })
+      vibrate([30, 40, 30, 40, 60])
+    } finally { busy.current = false }
   }
   const tone = { bill: 'var(--muted)', pot: 'var(--fluoro)', envelope: 'var(--bone)', family: 'var(--ochre)' }
   return (
@@ -418,7 +440,7 @@ function Bills() {
   const [adding, setAdding] = useState(false)
   const [toast, show] = useToast()
   const today = ymd()
-  const pay = async (b: Bill) => { vibrate([30, 40, 30]); await payBill(b, today); show(`${b.name} paid · KES ${kes(b.amount)} logged under Bills`) }
+  const pay = async (b: Bill) => { vibrate([30, 40, 30]); await payBill(b, today); show(b.logToMoney === false ? `${b.name} marked paid` : `${b.name} paid · KES ${kes(b.amount)} logged under Bills`) }
   return (
     <div className="card">
       {!bills?.length && !adding && <p className="empty">Rent, the loan, internet, phone, subscriptions and yearly renewals. They come off the top of the payday plan and show on Today before they're due.</p>}
@@ -430,7 +452,7 @@ function Bills() {
             <div key={b.id} className="row-item">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="t">{b.name}</div>
-                <div className="s"><b style={{ color: tone }}>{dueText(b.due, today)}</b> · KES {kes(b.amount)} · {b.cadence}{b.ends ? ` · last ${short(b.ends)}` : ''}</div>
+                <div className="s"><b style={{ color: tone }}>{dueText(b.due, today)}</b> · KES {kes(b.amount)} · {b.cadence}{b.ends ? ` · last ${short(b.ends)}` : ''}{b.logToMoney === false ? ' · logged from M-Pesa' : ''}</div>
               </div>
               <button className={`btn sm${n <= 2 ? ' light' : ''}`} onClick={() => pay(b)}>Paid</button>
               <button className="iconbtn" aria-label={`Delete ${b.name}`} onClick={() => db.bills.delete(b.id!)}><Icon name="x" size={16} /></button>
@@ -450,11 +472,12 @@ function BillForm({ onDone }: { onDone: () => void }) {
   const [cadence, setCadence] = useState<Cadence>('monthly')
   const [due, setDue] = useState(ymd())
   const [ends, setEnds] = useState('')
+  const [log, setLog] = useState(true)
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim() || !num(amount)) return
     const [y, m] = ends.split('-').map(Number)
-    await db.bills.add({ name: name.trim(), amount: num(amount), cadence, due, logToMoney: true, ends: ends ? ymd(new Date(y, m, 0)) : undefined, createdAt: Date.now() })
+    await db.bills.add({ name: name.trim(), amount: num(amount), cadence, due, logToMoney: log, ends: ends ? ymd(new Date(y, m, 0)) : undefined, createdAt: Date.now() })
     onDone()
   }
   return (
@@ -468,20 +491,27 @@ function BillForm({ onDone }: { onDone: () => void }) {
         <label className="field" style={{ flex: 1, minWidth: 140 }}><span className="label">Next due</span><input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value || ymd())} /></label>
         {cadence === 'monthly' && <label className="field" style={{ flex: 1, minWidth: 140 }}><span className="label">Last payment · optional</span><input className="input" type="month" value={ends} onChange={(e) => setEnds(e.target.value)} /></label>}
       </div>
+      <div className="field"><span className="label">When you tap Paid</span><div className="chips">
+        <button type="button" className={`chip${log ? ' on' : ''}`} onClick={() => setLog(true)}>LOG IT IN MONEY</button>
+        <button type="button" className={`chip${!log ? ' on' : ''}`} onClick={() => setLog(false)}>THE M-PESA TEXT LOGS IT</button>
+      </div></div>
       <div className="row" style={{ gap: 8 }}><button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn light" style={{ flex: 2 }}>Save bill</button></div>
     </form>
   )
 }
 
+type PlanDraft = Record<keyof MoneyPlan, string>
 function PlanForm({ plan }: { plan: MoneyPlan }) {
-  const [v, setV] = useState({ salary: String(plan.salary), payday: String(plan.payday), dailyCap: String(plan.dailyCap), family: String(plan.family) })
+  // Shows the saved plan, which can arrive after the form opens, until you start typing.
+  const [draft, setDraft] = useState<PlanDraft | null>(null)
+  const v: PlanDraft = draft ?? { salary: String(plan.salary), payday: String(plan.payday), dailyCap: String(plan.dailyCap), family: String(plan.family) }
   const [saved, setSaved] = useState(false)
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
     await setKV('moneyPlan', { salary: num(v.salary), payday: Math.min(31, Math.max(1, num(v.payday))), dailyCap: num(v.dailyCap) || 750, family: num(v.family) })
-    setSaved(true); vibrate(20)
+    setDraft(null); setSaved(true); vibrate(20)
   }
-  const f = (k: keyof typeof v, label: string) => <label className="field" style={{ flex: 1, minWidth: 130 }}><span className="label">{label}</span><input className="input" inputMode="numeric" value={v[k]} onChange={(e) => { setV({ ...v, [k]: e.target.value }); setSaved(false) }} /></label>
+  const f = (k: keyof PlanDraft, label: string) => <label className="field" style={{ flex: 1, minWidth: 130 }}><span className="label">{label}</span><input className="input" inputMode="numeric" value={v[k]} onChange={(e) => { setDraft({ ...v, [k]: e.target.value }); setSaved(false) }} /></label>
   return (
     <form onSubmit={save} className="card stack" style={{ gap: 12 }}>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>{f('salary', 'Salary · KES')}{f('payday', 'Payday · day')}</div>
@@ -538,7 +568,8 @@ function Wishlist({ entries }: { entries: MoneyEntry[] }) {
   const later = (items ?? []).filter((i) => i.status === 'later')
   const bought = (items ?? []).filter((i) => i.status === 'done')
   const buy = async (w: BoardItem) => {
-    if (w.price) await db.money.add({ kind: 'spent', amount: w.price, note: w.name, category: 'Household', big: true, potId: w.potId, date: ymd(), createdAt: Date.now() })
+    const potId = pots.some((p) => p.id === w.potId) ? w.potId : undefined
+    if (w.price) await db.money.add({ kind: 'spent', amount: w.price, note: w.name, category: 'Household', big: true, potId, date: ymd(), createdAt: Date.now() })
     await db.board.update(w.id!, { status: 'done', boughtAt: Date.now() })
     vibrate([30, 40, 30]); show(`${w.name} bought${w.price ? ` · KES ${kes(w.price)} out of ${pots.find((p) => p.id === w.potId)?.name ?? 'M-Pesa'}` : ''}`)
   }

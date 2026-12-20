@@ -81,12 +81,18 @@ function JobFee({ j, inline }: { j: Job; inline?: boolean }) {
   const [v, setV] = useState(String(j.fee ?? ''))
   const paid = async () => {
     if (!j.fee) return setEdit(true)
+    const fee = j.fee
     const gig = !j.client.startsWith('RANGE')
     const createdAt = Date.now(); const date = ymd()
-    await db.money.add({ kind: 'earned', amount: j.fee, note: `${j.code} ${j.title}`, source: gig ? 'gig' : 'other', date, createdAt })
-    if (gig) for (const m of routeIncome('gig', j.fee)) await db.money.add({ kind: 'saved', amount: m.amount, goalId: m.goalId, note: `${j.title}: ${m.why}`, date, createdAt })
-    await db.jobs.update(j.id!, { paidAt: createdAt })
-    vibrate([30, 40, 30])
+    // One transaction that checks paidAt first, so a double tap can't log the fee twice.
+    const logged = await db.transaction('rw', db.jobs, db.money, async () => {
+      if ((await db.jobs.get(j.id!))?.paidAt) return false
+      await db.jobs.update(j.id!, { paidAt: createdAt })
+      await db.money.add({ kind: 'earned', amount: fee, note: `${j.code} ${j.title}`, source: gig ? 'gig' : 'other', date, createdAt })
+      if (gig) for (const m of routeIncome('gig', fee)) await db.money.add({ kind: 'saved', amount: m.amount, goalId: m.goalId, note: `${j.title}: ${m.why}`, date, createdAt })
+      return true
+    })
+    if (logged) vibrate([30, 40, 30])
   }
   if (edit) return (
     <form className="row" style={{ gap: 6, marginTop: inline ? 0 : 12 }} onSubmit={async (e) => { e.preventDefault(); await db.jobs.update(j.id!, { fee: Number(v.replace(/[, ]/g, '')) || undefined }); setEdit(false) }}>

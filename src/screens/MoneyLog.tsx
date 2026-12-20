@@ -4,7 +4,7 @@ import { db } from '../db'
 import { kes, vibrate, ymd } from '../lib'
 import {
   CATEGORIES, DEFAULT_PLAN, SOURCES, envelope, getPayeeCats, getPlan, getPresets, guessCategory, importMpesa,
-  knownCodes, parseMpesa, rememberPayee, routeIncome, type Category, type ImportRow, type Preset, type Source,
+  knownCodes, parseMpesa, rememberPayee, routeIncome, txKey, type Category, type ImportRow, type Preset, type Source,
 } from '../money'
 import { Icon } from '../ui/bits'
 
@@ -203,17 +203,19 @@ function MpesaForm({ text, onDone }: { text: string; onDone: () => void }) {
   const memory = useLiveQuery(() => getPayeeCats(), [])
   const pots = usePots()
   const parsed = useMemo(() => parseMpesa(raw), [raw])
-  const known = useLiveQuery(() => knownCodes(parsed.map((p) => p.code)), [parsed.map((p) => p.code).join()])
+  const keys = parsed.map(txKey)
+  const known = useLiveQuery(() => knownCodes(keys), [keys.join()])
   const [edits, setEdits] = useState<Record<string, Partial<ImportRow>>>({})
-  const rows: ImportRow[] = parsed.map((tx) => {
-    const dupe = known?.has(tx.code)
-    const as: ImportRow['as'] = dupe || tx.kind === 'unknown' || tx.kind === 'fuliza-repay' ? 'skip' : tx.kind === 'fuliza' ? 'skip' : tx.kind
-    return { tx, as, category: guessCategory(tx.payee, memory), source: 'other', goalId: 'kit', big: false, ...edits[tx.code] }
+  // Already logged, or the same text pasted twice.
+  const dupes = keys.map((k, i) => !!known?.has(k) || keys.indexOf(k) < i)
+  const rows: ImportRow[] = parsed.map((tx, i) => {
+    const as: ImportRow['as'] = dupes[i] || tx.kind === 'unknown' || tx.kind === 'fuliza-repay' ? 'skip' : tx.kind === 'fuliza' ? 'skip' : tx.kind
+    return { tx, as, category: guessCategory(tx.payee, memory), source: 'other', goalId: 'kit', big: false, ...edits[keys[i]] }
   })
-  const set = (code: string, p: Partial<ImportRow>) => setEdits({ ...edits, [code]: { ...edits[code], ...p } })
-  const count = rows.filter((r) => r.as !== 'skip' || (r.tx.fuliza && !known?.has(r.tx.code))).length
+  const set = (key: string, p: Partial<ImportRow>) => setEdits({ ...edits, [key]: { ...edits[key], ...p } })
+  const count = rows.filter((r, i) => !dupes[i] && (r.as !== 'skip' || r.tx.fuliza)).length
   const save = async () => {
-    await importMpesa(rows.filter((r) => !known?.has(r.tx.code)))
+    await importMpesa(rows.filter((_, i) => !dupes[i]))
     vibrate([30, 40, 30]); onDone()
   }
   return (
@@ -224,14 +226,15 @@ function MpesaForm({ text, onDone }: { text: string; onDone: () => void }) {
       </label>
       {!parsed.length && <p className="small" style={{ margin: 0 }}>On your phone: long-press the M-Pesa text, tap Share, pick RANGE. Or copy a few and paste them here to catch up on the day.</p>}
       <div className="stack" style={{ gap: 10 }}>
-        {rows.map((r) => {
-          const dupe = known?.has(r.tx.code)
+        {rows.map((r, i) => {
+          const dupe = dupes[i]
+          const key = keys[i]
           return (
-            <div key={r.tx.code} className="card" style={{ padding: 14, opacity: dupe ? .55 : 1 }}>
+            <div key={`${key}-${i}`} className="card" style={{ padding: 14, opacity: dupe ? .55 : 1 }}>
               <div className="between" style={{ alignItems: 'flex-start', gap: 10 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 16, fontWeight: 600 }}>{r.tx.payee || 'Not recognised'}</div>
-                  <div className="small">{new Date(`${r.tx.date}T00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · {r.tx.code}{r.tx.fee ? ` · fee ${kes(r.tx.fee)}` : ''}{dupe ? ' · already logged' : ''}</div>
+                  <div className="small">{new Date(`${r.tx.date}T00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · {r.tx.code}{r.tx.fee ? ` · fee ${kes(r.tx.fee)}` : ''}{dupe ? (known?.has(key) ? ' · already logged' : ' · pasted twice') : ''}</div>
                 </div>
                 <span className="mono" style={{ fontSize: 17, color: r.tx.kind === 'income' ? 'var(--fluoro)' : 'var(--bone)' }}>{kes(r.tx.amount)}</span>
               </div>
@@ -239,13 +242,13 @@ function MpesaForm({ text, onDone }: { text: string; onDone: () => void }) {
                 <p className="small" style={{ margin: '8px 0 0' }}>{r.tx.kind === 'fuliza' ? `Fuliza: KES ${kes(r.tx.fuliza.owed)} owed${r.tx.fuliza.due ? `, due ${r.tx.fuliza.due}` : ''}. The fee (KES ${kes(r.tx.fuliza.fee)}) goes under Fees; the spend itself comes in its own text.` : `Fuliza repaid. Owed now: KES ${kes(r.tx.fuliza.owed)}.`}</p>
               ) : !dupe && (
                 <div className="stack" style={{ gap: 8, marginTop: 10 }}>
-                  <div className="chips">{(['spend', 'income', 'save', 'unsave', 'skip'] as const).map((k) => <button type="button" key={k} className={`chip${r.as === k ? ' on' : ''}`} onClick={() => set(r.tx.code, { as: k })}>{AS_LABEL[k].toUpperCase()}</button>)}</div>
+                  <div className="chips">{(['spend', 'income', 'save', 'unsave', 'skip'] as const).map((k) => <button type="button" key={k} className={`chip${r.as === k ? ' on' : ''}`} onClick={() => set(key, { as: k })}>{AS_LABEL[k].toUpperCase()}</button>)}</div>
                   {r.as === 'spend' && <div className="row" style={{ gap: 8 }}>
-                    <select className="input" aria-label="Category" value={r.category} onChange={(e) => set(r.tx.code, { category: e.target.value as Category })} style={{ flex: 1 }}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
-                    <button type="button" className={`chip${r.big ? ' on' : ''}`} onClick={() => set(r.tx.code, { big: !r.big })}>BIG ONE-OFF</button>
+                    <select className="input" aria-label="Category" value={r.category} onChange={(e) => set(key, { category: e.target.value as Category })} style={{ flex: 1 }}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+                    <button type="button" className={`chip${r.big ? ' on' : ''}`} onClick={() => set(key, { big: !r.big })}>BIG ONE-OFF</button>
                   </div>}
-                  {r.as === 'income' && <select className="input" aria-label="Source" value={r.source} onChange={(e) => set(r.tx.code, { source: e.target.value as Source })}>{SOURCES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
-                  {(r.as === 'save' || r.as === 'unsave') && <select className="input" aria-label="Pot" value={r.goalId} onChange={(e) => set(r.tx.code, { goalId: e.target.value })}>{pots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+                  {r.as === 'income' && <select className="input" aria-label="Source" value={r.source} onChange={(e) => set(key, { source: e.target.value as Source })}>{SOURCES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
+                  {(r.as === 'save' || r.as === 'unsave') && <select className="input" aria-label="Pot" value={r.goalId} onChange={(e) => set(key, { goalId: e.target.value })}>{pots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
                 </div>
               )}
             </div>

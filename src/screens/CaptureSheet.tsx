@@ -6,7 +6,8 @@ import { transcribe, aiErrorText } from '../ai'
 import { createIdea, ideaFromText } from '../ideas'
 import { findLinks } from '../embed'
 import { saveLink } from '../skills'
-import { getPayeeCats, guessCategory, importMpesa, isMpesa, parseMpesa, parseQuick, rememberPayee } from '../money'
+import { getPayeeCats, guessCategory, isMpesa, parseMpesa, parseQuick, rememberPayee } from '../money'
+import { openMoneyLog } from './MoneyLog'
 
 const TYPES: CaptureType[] = ['IDEA', 'TASK', 'SHOT', 'POSTER', 'MONEY', 'NOTE']
 const RULES: [RegExp, CaptureType, string][] = [
@@ -76,15 +77,14 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
   const save = async () => {
     if (rec) rec.stop()
     if (!text.trim() && !audio) return onClose()
+    // M-Pesa texts get the same check as a shared text: pick the pot for savings, skip ones already logged.
+    if (type === 'MONEY' && isMpesa(text)) { onClose(); openMoneyLog({ mode: 'mpesa', text }); return }
     const isTask = type === 'TASK'
-    // Money with an amount becomes a real spend (or several, from M-Pesa texts); without one it waits in the Notebook.
-    const spend = type === 'MONEY' && !isMpesa(text) ? parseQuick(text) : null
-    const isMoney = type === 'MONEY' && (isMpesa(text) || !!spend)
+    // Money with an amount becomes a real spend; without one it waits in the Notebook.
+    const spend = type === 'MONEY' ? parseQuick(text) : null
+    const isMoney = !!spend
     const id = await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask || isMoney, filedTo: isTask ? 'Slate' : isMoney ? 'Money' : undefined })
-    if (type === 'MONEY' && isMpesa(text)) {
-      const memory = await getPayeeCats()
-      await importMpesa(parseMpesa(text).map((tx) => ({ tx, as: tx.kind === 'unknown' || tx.kind === 'fuliza' || tx.kind === 'fuliza-repay' ? 'skip' : tx.kind, category: guessCategory(tx.payee, memory), source: 'other', goalId: 'kit', big: false })))
-    } else if (spend) {
+    if (spend) {
       const category = guessCategory(spend.note, await getPayeeCats())
       await db.money.add({ kind: 'spent', amount: spend.amount, note: spend.note, payee: spend.note || undefined, category, date: ymd(), createdAt: Date.now() })
       await rememberPayee(spend.note, category)
@@ -105,7 +105,7 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
   }
 
   const quick = type === 'MONEY' && !isMpesa(text) ? parseQuick(text) : null
-  const moneyDest = type !== 'MONEY' ? null : isMpesa(text) ? `Money, from ${parseMpesa(text).length} M-Pesa text${parseMpesa(text).length === 1 ? '' : 's'}` : quick ? `Money as a KES ${quick.amount.toLocaleString('en-KE')} spend` : 'the Notebook until it has an amount'
+  const moneyDest = type !== 'MONEY' ? null : isMpesa(text) ? `the M-Pesa check, ${parseMpesa(text).length} text${parseMpesa(text).length === 1 ? '' : 's'} to confirm` : quick ? `Money as a KES ${quick.amount.toLocaleString('en-KE')} spend` : 'the Notebook until it has an amount'
   const bars = [8, 14, 22, 12, 28, 18, 34, 16, 26, 10, 20, 30, 14, 24, 8, 18, 12, 26, 16, 10, 22, 14]
   return (
     <div className="sheet-back" onClick={onClose}>

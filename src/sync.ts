@@ -1,6 +1,6 @@
 import type { SupabaseClient, Session } from '@supabase/supabase-js'
 import type { Table } from 'dexie'
-import { db, keepDeviceOnly, stripDeviceOnly } from './db'
+import { db, keepDeviceOnly, repairPots, stripDeviceOnly } from './db'
 
 /*
   Local-first sync. The device's IndexedDB stays the source of truth for the UI.
@@ -236,6 +236,8 @@ export async function linkFromCloud() {
   } finally { applying = false }
   dirty = {}; saveDirty()
   await apply(rows)
+  // A cloud copy saved by an older version of the app gets its goals turned into pots.
+  await repairPots()
   writeConfig({ ...readConfig()!, linked: true, lastPull: rows.length ? rows[rows.length - 1].synced_at : undefined, lastSync: Date.now() })
   setStatus({ state: 'idle', lastSync: Date.now() })
 }
