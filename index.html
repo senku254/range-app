@@ -9,7 +9,33 @@
     <title>RANGE</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shows until the app starts, so a slow or failed start is never just black. -->
+    <div id="root"><div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0B0B0C;color:#C2C6CC;font:15px/1.5 system-ui,sans-serif;text-align:center;padding:24px">
+      <div style="font-weight:800;letter-spacing:.12em;color:#E4FF1A">RANGE</div>
+      <div>Starting…</div>
+      <div style="opacity:0;animation:range-stuck 0s 10s forwards;max-width:320px">Still here after a while? Close RANGE in recent apps and open it again, or <a href="/" style="color:#E4FF1A">reload</a>.</div>
+      <div id="range-boot-error" style="display:none;max-width:340px;font:12px/1.5 ui-monospace,monospace;word-break:break-word;color:#FF6B5B"></div>
+      <style>@keyframes range-stuck{to{opacity:1}}</style>
+    </div></div>
+    <script>
+      // Until the app draws, any start-up error shows on this screen, so a failed start says why.
+      (function () {
+        function show(msg) {
+          var el = document.getElementById('range-boot-error')
+          if (!el) return
+          el.textContent = (el.textContent ? el.textContent + ' | ' : '') + msg
+          el.style.display = 'block'
+        }
+        addEventListener('error', function (e) {
+          var t = e.target
+          show(t && t !== window && (t.src || t.href) ? 'Could not load ' + (t.src || t.href) : (e.message || 'Unknown error'))
+        }, true)
+        addEventListener('unhandledrejection', function (e) {
+          var r = e.reason
+          show(r && r.message ? (r.name ? r.name + ': ' : '') + r.message : String(r))
+        })
+      })()
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
