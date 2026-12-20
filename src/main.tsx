@@ -29,10 +29,11 @@ const start = () => {
 // Never a black screen while the database opens: if an older RANGE window is holding it, or it's slow, say so.
 // When it does open, the app replaces the note.
 let blocked = false
+let stage = 'opening your data'
 db.on('blocked', () => { blocked = true; if (!started) root.render(<BootNote kind="blocked" />) })
-const slow = setTimeout(() => { if (!started && !blocked) root.render(<BootNote kind="slow" />) }, 6000)
+const slow = setTimeout(() => { if (!started && !blocked) root.render(<BootNote kind="slow" stage={stage} />) }, 6000)
 ensureSeed()
-  .then(() => repairPots())
+  .then(() => { stage = 'setting up your pots'; return repairPots() })
   .catch((e) => console.error('RANGE start-up', e))
   .finally(() => { clearTimeout(slow); start() })
 

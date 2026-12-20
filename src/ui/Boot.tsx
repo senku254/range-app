@@ -23,10 +23,10 @@ function Note({ title, body, detail }: { title: string; body: string; detail?: s
   )
 }
 
-export function BootNote({ kind }: { kind: 'blocked' | 'slow' }) {
+export function BootNote({ kind, stage }: { kind: 'blocked' | 'slow'; stage?: string }) {
   return kind === 'blocked'
     ? <Note title="RANGE is updating." body="An older copy of RANGE is still open in another window or Chrome tab, and it's holding your data. Close it (swipe it away in recent apps), then tap Reload. Nothing is lost." />
-    : <Note title="RANGE is taking a while to open." body="Tap Reload. If this keeps happening, close RANGE in recent apps and any Chrome tabs with it open, then open it again. Your data stays on this phone." />
+    : <Note title="RANGE is taking a while to open." body="Tap Reload. If this keeps happening, restart the phone, then open RANGE from its icon. Your data stays on this phone." detail={stage ? `Waiting on: ${stage}` : undefined} />
 }
 
 /** Catches anything that breaks outside a screen, so the app never goes black. Screens have their own guard. */
