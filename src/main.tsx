@@ -9,19 +9,32 @@ import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/700.css'
 import './index.css'
 import App from './App'
-import { ensureSeed } from './db'
+import { db, ensureSeed, repairPots } from './db'
 import { initSync } from './sync'
+import { AppGuard, BootNote } from './ui/Boot'
 
 // Sync hooks go in before seeding so every record gets a device-safe id.
 const sync = initSync()
-ensureSeed().finally(() => {
-  createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+let started = false
+const start = () => {
+  started = true
+  root.render(
     <StrictMode>
-      <App />
+      <AppGuard><App /></AppGuard>
     </StrictMode>,
   )
   void sync
-})
+}
+// Never a black screen while the database opens: if an older RANGE window is holding it, or it's slow, say so.
+// When it does open, the app replaces the note.
+let blocked = false
+db.on('blocked', () => { blocked = true; if (!started) root.render(<BootNote kind="blocked" />) })
+const slow = setTimeout(() => { if (!started && !blocked) root.render(<BootNote kind="slow" />) }, 6000)
+ensureSeed()
+  .then(() => repairPots())
+  .catch((e) => console.error('RANGE start-up', e))
+  .finally(() => { clearTimeout(slow); start() })
 
 // Updates: the new version downloads in the background. When it takes over, reload once so it shows,
 // but never while you're typing; then it waits until you switch away from the app.

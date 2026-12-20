@@ -52,7 +52,7 @@ export default function App() {
   const [menu, setMenu] = useState(false)
   const [moneyLog, setMoneyLog] = useState<LogInit | null>(boot && isMpesa(boot) ? { mode: 'mpesa', text: boot } : null)
   // XP pops and level-ups only when you've turned rewards on (Settings).
-  const rewardsOn = useLiveQuery(() => getKV('rewardsOn', false), [])
+  const rewardsOn = useLiveQuery(() => getKV('rewardsOn', false).catch(() => false), [])
   useEffect(() => {
     const f = (e: Event) => setMoneyLog((e as CustomEvent<LogInit>).detail ?? {})
     addEventListener('range:money-log', f)

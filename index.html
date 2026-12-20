@@ -9,7 +9,13 @@
     <title>RANGE</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shows until the app starts, so a slow or failed start is never just black. -->
+    <div id="root"><div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0B0B0C;color:#C2C6CC;font:15px/1.5 system-ui,sans-serif;text-align:center;padding:24px">
+      <div style="font-weight:800;letter-spacing:.12em;color:#E4FF1A">RANGE</div>
+      <div>Starting…</div>
+      <div style="opacity:0;animation:range-stuck 0s 10s forwards;max-width:320px">Still here after a while? Close RANGE in recent apps and open it again, or <a href="/" style="color:#E4FF1A">reload</a>.</div>
+      <style>@keyframes range-stuck{to{opacity:1}}</style>
+    </div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

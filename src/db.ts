@@ -135,10 +135,15 @@ class RangeDB extends Dexie {
     // v5: Money overhaul. M-Pesa codes are indexed so a shared text logs once; goals become pots in two books.
     this.version(5).stores({
       money: '++id, date, kind, goalId, createdAt, code',
-    }).upgrade((tx) => patchPots(tx.table('goals'), tx.table('board')))
+    }).upgrade(async (tx) => {
+      // The new index is what matters; if turning goals into pots fails here, repairPots does it after start-up.
+      try { await patchPots(tx.table('goals'), tx.table('board')) } catch (e) { console.error('v5 pots', e) }
+    })
   }
 }
 export const db = new RangeDB()
+// A newer RANGE opened in another window or tab: let go of the database so it can upgrade, then reload into it.
+db.on('versionchange', () => { db.close(); location.reload() })
 
 export async function getKV<T>(key: string, fallback: T): Promise<T> {
   const r = await db.kv.get(key)
