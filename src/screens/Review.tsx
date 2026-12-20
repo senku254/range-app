@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV, setKV, KIT_PATH } from '../db'
 import { addDays, kes, monthName, ymd } from '../lib'
 import { askRange, aiErrorText } from '../ai'
-import { DEFAULT_PLAN, getPlan, isEveryday } from '../money'
+import { DEFAULT_PLAN, getPlan, isEveryday, periodMoney, periodMoneyFacts, potBalance, potStatus, potTarget, type PeriodMoney } from '../money'
 import { parseYmd } from '../life'
 import { Icon, Seg } from '../ui/bits'
 import { PageHero, PageTabs, Section, Stat } from '../ui/layout'
@@ -48,9 +48,9 @@ function range(period: Period, offset: number, now = new Date()) {
   return { start, end, key: `quarter:${start.getFullYear()}-Q${Math.floor(start.getMonth() / 3) + 1}`, label: `Q${Math.floor(start.getMonth() / 3) + 1} ${start.getFullYear()}` }
 }
 
-async function stats(from: string, to: string, startMs: number, endMs: number) {
+async function stats(from: string, to: string, startMs: number, endMs: number, prev: { from: string; to: string }, word: string) {
   const inR = (d: string) => d >= from && d <= to
-  const [court, focus, tasks, caps, money, jobs, gates, vt] = await Promise.all([
+  const [court, focus, tasks, caps, money, jobs, gates, vt, allMoney, pots, bills] = await Promise.all([
     db.court.where('date').between(from, to, true, true).toArray(),
     db.focus.where('startedAt').between(startMs, endMs, true, true).toArray(),
     db.tasks.where('date').between(from, to, true, true).toArray(),
@@ -59,9 +59,17 @@ async function stats(from: string, to: string, startMs: number, endMs: number) {
     db.jobs.toArray(),
     db.gates.orderBy('order').toArray(),
     db.ventureTasks.toArray(),
+    db.money.toArray(),
+    db.goals.orderBy('order').toArray(),
+    db.bills.toArray(),
   ])
   const sum = (k: string) => money.filter((m) => m.kind === k).reduce((a, b) => a + b.amount, 0)
   const cap = (await getPlan())?.dailyCap ?? DEFAULT_PLAN.dailyCap
+  // The money side: this period against the one before, habits, pots and tips.
+  const pm = periodMoney(allMoney, { from, to, prevFrom: prev.from, prevTo: prev.to, cap, word })
+  const kit = pots.find((p) => p.id === 'kit')
+  const kitPace = kit ? `KES ${kes(potBalance(allMoney, 'kit'))} of ${kes(potTarget(kit, bills, cap) ?? 0)}. ${potStatus(kit, potBalance(allMoney, 'kit'), potTarget(kit, bills, cap)).text}` : 'No kit fund pot.'
+  const potNames = Object.fromEntries(pots.map((p) => [p.id, p.name]))
   const days = Math.round((parseYmd(to).getTime() - parseYmd(from).getTime()) / 86400000) + 1
   let weekdays = 0
   for (let d = new Date(startMs); ymd(d) <= to && d.getTime() <= Date.now(); d = addDays(d, 1)) if (d.getDay() % 6 !== 0) weekdays++
@@ -80,6 +88,7 @@ async function stats(from: string, to: string, startMs: number, endMs: number) {
     jobsDue: jobs.filter((j) => j.stage < 4 && j.due && inR(j.due)).length,
     gates,
     next90: { done: vt.filter((t) => t.done).length, total: vt.length },
+    pm, kitPace, potNames,
   }
 }
 
@@ -87,8 +96,9 @@ export default function Review() {
   const [period, setPeriod] = useState<Period>(() => (new Date().getDate() <= 3 ? 'month' : 'week'))
   const [offset, setOffset] = useState(0)
   const r = range(period, offset)
+  const p = range(period, offset - 1)
   const from = ymd(r.start), to = ymd(r.end)
-  const s = useLiveQuery(() => stats(from, to, r.start.getTime(), addDays(r.end, 1).getTime() - 1), [from, to])
+  const s = useLiveQuery(() => stats(from, to, r.start.getTime(), addDays(r.end, 1).getTime() - 1, { from: ymd(p.start), to: ymd(p.end) }, period), [from, to, period])
   const notes = useLiveQuery(() => getKV<Record<string, string>>(`review:${r.key}`, {}), [r.key])
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(false)
@@ -109,7 +119,11 @@ export default function Review() {
     setAiBusy(true); setAi('')
     try {
       const facts = `Period ${r.label}. Court ${s.courtWent}/${s.weekdays} weekdays. Focus ${s.focusCount} blocks, ${s.focusMin} min. Slate ${s.tasksDone}/${s.tasksTotal} done. Captures ${s.captures} (${s.unsorted} unsorted). Moved to pots KES ${kes(s.saved)}, spent ${kes(s.spent)} (everyday ${kes(s.everyday)} against a ${kes(s.capTotal)} cap), earned ${kes(s.earned)}. Jobs open ${s.jobsOpen}.`
-      setAi(await askRange(`Write my ${period} review in 4 short lines: what went well, what slipped, one pattern you notice, and one concrete thing for next ${period}. Base it on these period numbers and the records. ${facts}`))
+      const money = period === 'quarter' ? '' : ` ${periodMoneyFacts(s.pm, (id) => s.potNames[id] ?? id, s.kitPace, period)}`
+      const ask = period === 'quarter'
+        ? `Write my ${period} review in 4 short lines: what went well, what slipped, one pattern you notice, and one concrete thing for next ${period}.`
+        : `Write my ${period} review in 5 short lines: what went well, what slipped, one pattern you notice, one money tip for next ${period} drawn from the money numbers (name the habit and roughly what changing it saves in KES), and one concrete thing for next ${period}.`
+      setAi(await askRange(`${ask} Base it on these period numbers and the records. ${facts}${money}`))
     } catch (e) { setAi(aiErrorText(e)) } finally { setAiBusy(false) }
   }
 
@@ -142,6 +156,8 @@ export default function Review() {
               </div>
             )}
           </Section>
+
+          {s && period !== 'quarter' && <MoneyReview pm={s.pm} kitPace={s.kitPace} names={s.potNames} word={period} />}
 
           {s && period !== 'week' && (
             <Section className="c5" label={`Next 90 days · ${s.next90.done} of ${s.next90.total} done`} title="RANGE Kit gates">
@@ -179,3 +195,60 @@ export default function Review() {
   )
 }
 
+
+/** The money side of the week or month: where it went against last time, habits, pots, kit fund pace and tips. */
+function MoneyReview({ pm, kitPace, names, word }: { pm: PeriodMoney; kitPace: string; names: Record<string, string>; word: Period }) {
+  const into = pm.intoPots.reduce((a, b) => a + b.amount, 0)
+  const top = pm.cats.slice(0, 7)
+  const max = Math.max(1, ...top.map((c) => Math.max(c.amount, c.prev)))
+  return (
+    <>
+      <Section className="c7" label={`This ${word} · last ${word} in grey`} title="Where it went">
+        <div className="card rows">
+          {top.map((c) => {
+            const d = c.amount - c.prev
+            return (
+              <div key={c.cat} className="kv" style={{ display: 'block' }}>
+                <div className="between" style={{ gap: 10 }}>
+                  <span style={{ fontSize: 16 }}>{c.cat}</span>
+                  <span className="row" style={{ gap: 10, alignItems: 'baseline' }}>
+                    {c.prev > 0 && d !== 0 && <span className="small" style={{ color: d > 0 ? 'var(--orange)' : 'var(--fluoro)' }}>{d > 0 ? '+' : '−'}{kes(Math.abs(d))}</span>}
+                    <span className="mono">{kes(c.amount)}</span>
+                  </span>
+                </div>
+                <div style={{ position: 'relative', height: 6, marginTop: 8, background: 'var(--line)' }}>
+                  <div style={{ position: 'absolute', inset: 0, width: `${c.prev / max * 100}%`, background: '#62666D' }} />
+                  <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: `${c.amount / max * 100}%`, background: 'var(--fluoro)', opacity: .85, height: 3 }} />
+                </div>
+              </div>
+            )
+          })}
+          {!top.length && <p className="empty">Nothing logged this {word} yet.</p>}
+        </div>
+      </Section>
+
+      <Section className="c5" label="Money" title="Tendencies">
+        <div className="card rows">
+          <div className="kv"><span style={{ fontSize: 16 }}>Days under the cap</span><span className="mono" style={{ color: pm.over ? 'var(--orange)' : 'var(--fluoro)' }}>{pm.under} of {pm.days}</span></div>
+          {!!pm.heaviest?.amount && <div className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>Heaviest day</span><span className="small">{parseYmd(pm.heaviest.date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}{pm.heaviest.top ? ` · mostly ${pm.heaviest.top.toLowerCase()}` : ''}</span></span><span className="mono">{kes(pm.heaviest.amount)}</span></div>}
+          {pm.habits.slice(0, 4).map((h) => (
+            <div key={h.key} className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>{h.key} <span className="small">× {h.n}</span></span>{h.extra > 0 && <span className="small" style={{ color: 'var(--orange)' }}>KES {kes(h.extra)} more than the cheaper option</span>}</span><span className="mono">{kes(h.total)}</span></div>
+          ))}
+          {pm.fees > 0 && <div className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>Fees</span>{pm.fulizaFees > 0 && <span className="small">KES {kes(pm.fulizaFees)} of it Fuliza</span>}</span><span className="mono">{kes(pm.fees)}</span></div>}
+          <div className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>Into pots</span><span className="small">{pm.intoPots.length ? pm.intoPots.map((p) => `${names[p.goalId] ?? p.goalId} ${kes(p.amount)}`).join(' · ') : 'Nothing moved yet'}{pm.sweep ? ` · Sunday sweep ${kes(pm.sweep)}` : ''}</span></span><span className="mono">{kes(into)}</span></div>
+          <div className="kv" style={{ display: 'block' }}><div style={{ fontSize: 16 }}>Kit fund</div><div className="small" style={{ marginTop: 2 }}>{kitPace}</div></div>
+        </div>
+      </Section>
+
+      <Section className="c12" label={`From your own numbers`} title={`Tips for next ${word}`}>
+        <div className="card">
+          {pm.tips.length ? (
+            <ol style={{ margin: 0, paddingLeft: 22, display: 'grid', gap: 10 }}>
+              {pm.tips.map((t) => <li key={t} style={{ fontSize: 16, lineHeight: 1.5 }}>{t}</li>)}
+            </ol>
+          ) : <p className="empty">Log a few days of spending and tips show up here: what the Uber bodas cost over the matatu, snacks, fees and where you went over the cap.</p>}
+        </div>
+      </Section>
+    </>
+  )
+}

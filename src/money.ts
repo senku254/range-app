@@ -114,6 +114,114 @@ export function potStatus(p: Goal, balance: number, target: number | null, today
   return { tone: 'behind', text: potMonthly(p) ? `At this pace about KES ${fmt(Math.round(projected))} by ${when}: KES ${fmt(short)} short.${p.book === 'business' ? ' Gigs and commission close the gap.' : ''}` : `Needs KES ${fmt(Math.ceil(left / Math.max(1, Math.round(daysBetween(today, p.by) / 30.4))))} a month to hit it by ${when}` }
 }
 
+/* ───────────── habits and the review ───────────── */
+
+export interface HabitLine { key: string; n: number; total: number; extra: number }
+/** Your one-tap spends plus snacks and Uber boda rides, with what the cheaper option would have cost. */
+export function habitLines(spends: MoneyEntry[]): HabitLine[] {
+  const by = new Map<string, HabitLine>()
+  for (const m of spends) {
+    if (m.kind !== 'spent') continue
+    const key = m.preset ?? (/snack|juice|soda|crisps/i.test(m.note) ? 'Snacks' : /uber|bolt|boda/i.test(m.note) ? 'Uber boda' : null)
+    if (!key) continue
+    const r = by.get(key) ?? { key, n: 0, total: 0, extra: 0 }
+    r.n++; r.total += m.amount; if (m.alt !== undefined) r.extra += Math.max(0, m.amount - m.alt)
+    by.set(key, r)
+  }
+  return [...by.values()].sort((a, b) => b.total - a.total)
+}
+
+export interface PeriodMoney {
+  days: number; under: number; over: number; everyday: number; capTotal: number
+  heaviest?: { date: string; amount: number; top?: string }
+  cats: { cat: string; amount: number; prev: number }[]
+  habits: HabitLine[]; fees: number; fulizaFees: number
+  intoPots: { goalId: string; amount: number }[]; sweep: number; earned: number
+  tips: string[]
+}
+
+/**
+ * The money side of a review: days under the cap, where it went against the period before, habits,
+ * what went into pots, and a few tips worked out from your own numbers (no AI needed).
+ */
+export function periodMoney(entries: MoneyEntry[], o: { from: string; to: string; prevFrom: string; prevTo: string; cap: number; word: string; today?: string }): PeriodMoney {
+  const today = o.today ?? ymd()
+  const inP = (m: MoneyEntry, a: string, b: string) => m.date >= a && m.date <= b
+  const rows = entries.filter((m) => inP(m, o.from, o.to))
+  const prev = entries.filter((m) => inP(m, o.prevFrom, o.prevTo))
+  const spends = rows.filter((m) => m.kind === 'spent')
+  const fmt = (n: number) => Math.round(n).toLocaleString('en-KE')
+
+  // Days so far in the period, each against the daily cap.
+  const last = o.to < today ? o.to : today
+  const perDay: { date: string; amount: number }[] = []
+  for (let d = parseYmd(o.from); ymd(d) <= last; d = addDays(d, 1)) {
+    const date = ymd(d)
+    perDay.push({ date, amount: rows.filter((m) => m.date === date && isEveryday(m)).reduce((a, b) => a + b.amount, 0) })
+  }
+  const over = perDay.filter((d) => d.amount > o.cap).length
+  const everyday = perDay.reduce((a, b) => a + b.amount, 0)
+  const top = perDay.reduce<{ date: string; amount: number } | undefined>((a, b) => (b.amount > (a?.amount ?? 0) ? b : a), undefined)
+  let heaviest: PeriodMoney['heaviest']
+  if (top) {
+    const cats: Record<string, number> = {}
+    for (const m of rows.filter((r) => r.date === top.date && isEveryday(r))) cats[m.category ?? 'Other'] = (cats[m.category ?? 'Other'] ?? 0) + m.amount
+    heaviest = { ...top, top: Object.entries(cats).sort((a, b) => b[1] - a[1])[0]?.[0] }
+  }
+
+  const byCat = (list: MoneyEntry[]) => {
+    const out: Record<string, number> = {}
+    for (const m of list.filter((r) => r.kind === 'spent')) out[m.category ?? 'Other'] = (out[m.category ?? 'Other'] ?? 0) + m.amount
+    return out
+  }
+  const now = byCat(rows), before = byCat(prev)
+  const cats = Object.keys({ ...now, ...before }).map((cat) => ({ cat, amount: now[cat] ?? 0, prev: before[cat] ?? 0 })).filter((c) => c.amount || c.prev).sort((a, b) => b.amount - a.amount || b.prev - a.prev)
+
+  const habits = habitLines(spends)
+  const feeRows = spends.filter((m) => m.category === 'Fees')
+  const fulizaFees = feeRows.filter((m) => /fuliza/i.test(`${m.payee ?? ''} ${m.note}`)).reduce((a, b) => a + b.amount, 0)
+  const fees = feeRows.reduce((a, b) => a + b.amount, 0)
+  const pots = new Map<string, number>()
+  for (const m of rows.filter((r) => r.kind === 'saved' && r.amount > 0 && r.goalId)) pots.set(m.goalId!, (pots.get(m.goalId!) ?? 0) + m.amount)
+  const sweep = rows.filter((m) => m.kind === 'saved' && /what was left/i.test(m.note)).reduce((a, b) => a + b.amount, 0)
+  const earned = rows.filter((m) => m.kind === 'earned').reduce((a, b) => a + b.amount, 0)
+
+  // Tips, biggest money first. Each names the habit and what changing it is worth.
+  const tips: string[] = []
+  const boda = habits.find((h) => /boda/i.test(h.key))
+  if (boda?.extra) tips.push(boda.n === 1
+    ? `Uber boda: 1 ride, KES ${fmt(boda.extra)} more than the matatu. The matatu next time saves that.`
+    : `Uber boda: ${boda.n} rides, KES ${fmt(boda.extra)} more than the matatu. Matatu for half of them next ${o.word} saves about KES ${fmt(boda.extra / 2)}.`)
+  const snacks = habits.find((h) => /snack/i.test(h.key))
+  if (snacks?.total) tips.push(`Snacks and juice: KES ${fmt(snacks.total)} over ${snacks.n} time${snacks.n === 1 ? '' : 's'}. Halving that saves about KES ${fmt(snacks.total / 2)}.`)
+  if (over && heaviest) tips.push(`Over the cap on ${over} of ${perDay.length} day${perDay.length === 1 ? '' : 's'}. The heaviest was ${parseYmd(heaviest.date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })} at KES ${fmt(heaviest.amount)}${heaviest.top ? `, mostly ${heaviest.top.toLowerCase()}` : ''}.`)
+  if (fulizaFees) tips.push(`Fuliza cost KES ${fmt(fulizaFees)} in fees. Clearing it on payday stops the daily charge.`)
+  if (fees - fulizaFees >= 50) tips.push(`M-Pesa fees: KES ${fmt(fees - fulizaFees)}. Paying a till (Buy Goods) instead of sending money costs you nothing.`)
+  const jump = cats.filter((c) => c.prev > 0 && c.cat !== 'Fees' && c.amount - c.prev >= 500 && c.amount >= c.prev * 1.3).sort((a, b) => (b.amount - b.prev) - (a.amount - a.prev))[0]
+  if (jump) tips.push(`${jump.cat} is up KES ${fmt(jump.amount - jump.prev)} on last ${o.word} (${fmt(jump.prev)} to ${fmt(jump.amount)}).`)
+  if (!tips.length && perDay.length && spends.length) tips.push(`Under the cap every day so far. Keep it going: what's left in the week goes to the kit fund on Sunday.`)
+
+  return {
+    days: perDay.length, under: perDay.length - over, over, everyday, capTotal: o.cap * perDay.length, heaviest, cats,
+    habits, fees, fulizaFees, intoPots: [...pots.entries()].map(([goalId, amount]) => ({ goalId, amount })).sort((a, b) => b.amount - a.amount),
+    sweep, earned, tips: tips.slice(0, 4),
+  }
+}
+
+/** One paragraph of the period's money for the AI draft. */
+export function periodMoneyFacts(pm: PeriodMoney, potName: (id: string) => string, kitPace: string, word: string) {
+  const fmt = (n: number) => Math.round(n).toLocaleString('en-KE')
+  return [
+    `Money this ${word}: under the daily cap on ${pm.under} of ${pm.days} days; everyday spending KES ${fmt(pm.everyday)} against a cap of ${fmt(pm.capTotal)}.`,
+    pm.heaviest?.amount ? `Heaviest day ${pm.heaviest.date}: KES ${fmt(pm.heaviest.amount)}${pm.heaviest.top ? `, mostly ${pm.heaviest.top}` : ''}.` : '',
+    pm.cats.length ? `By category (last ${word} in brackets): ${pm.cats.map((c) => `${c.cat} ${fmt(c.amount)} (${fmt(c.prev)})`).join(', ')}.` : '',
+    pm.habits.length ? `Habits: ${pm.habits.map((h) => `${h.key} x${h.n} KES ${fmt(h.total)}${h.extra ? `, ${fmt(h.extra)} more than the cheaper option` : ''}`).join('; ')}.` : '',
+    pm.fees ? `Fees KES ${fmt(pm.fees)} (Fuliza ${fmt(pm.fulizaFees)}).` : '',
+    pm.intoPots.length ? `Into pots: ${pm.intoPots.map((p) => `${potName(p.goalId)} ${fmt(p.amount)}`).join(', ')}${pm.sweep ? `, including a Sunday sweep of ${fmt(pm.sweep)}` : ''}.` : 'Nothing moved into pots.',
+    `Kit fund: ${kitPace}`,
+  ].filter(Boolean).join(' ')
+}
+
 /* ───────────── income routing ───────────── */
 
 export interface Move { goalId: string; amount: number; why: string }
