@@ -6,10 +6,10 @@ import { vibrate, ymd } from '../lib'
 import { Check, Icon, Mascot } from './bits'
 import { Tilt } from './depth'
 
-/** The live game state. Recomputes whenever anything it reads changes. */
-export function useGame() {
+/** The live game state. Recomputes whenever anything it reads changes; nothing runs while rewards are off. */
+export function useGame(on = true) {
   const day = useDay()
-  return useLiveQuery(() => gameState(), [day])
+  return useLiveQuery(() => on ? gameState() : undefined, [day, on])
 }
 
 /** Today's date, rolling over at local midnight (and when the app comes back into view). */

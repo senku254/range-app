@@ -6,17 +6,19 @@ import { transcribe, aiErrorText } from '../ai'
 import { createIdea, ideaFromText } from '../ideas'
 import { findLinks } from '../embed'
 import { saveLink } from '../skills'
+import { getPayeeCats, guessCategory, importMpesa, isMpesa, parseMpesa, parseQuick, rememberPayee } from '../money'
 
 const TYPES: CaptureType[] = ['IDEA', 'TASK', 'SHOT', 'POSTER', 'MONEY', 'NOTE']
 const RULES: [RegExp, CaptureType, string][] = [
   [/instagram\.com|pinterest\.|pin\.it\/|moodboard|mood board/i, 'IDEA', 'Ideas › a new board'],
   [/poster|76ers|sixers|nba|grunge|cutout|bosslogic/i, 'POSTER', 'Studio › Notebook › Posters'],
   [/shot|frame|lens|light|grade|footage|b-?roll|dolly|shoot/i, 'SHOT', 'Studio › Notebook › Shots'],
-  [/kes|ksh|paid|spent|bought|m-?pesa|payout|save|\d{3,}/i, 'MONEY', 'Money'],
+  [/\b(kes|ksh|bob|spent|paid|bought|m-?pesa|payout|fuliza|lunch|fare|uber|boda|matatu|airtime|snacks?)\b|\b[A-Z0-9]{10}\s+confirmed/i, 'MONEY', 'Money'],
   [/call|email|send|buy|book|register|finish|fix|todo|remind/i, 'TASK', "Today's slate"],
   [/idea|what if|maybe|business|brand|range kit|clancy|concept|postcard|reel/i, 'IDEA', 'Ideas › inbox'],
 ]
-const guess = (t: string) => RULES.find(([r]) => r.test(t))
+// Money needs an amount too: "lunch with Sam" is not a spend.
+const guess = (t: string) => RULES.find(([r, type]) => r.test(t) && (type !== 'MONEY' || /\d/.test(t)))
 
 export default function CaptureSheet({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState('')
@@ -75,7 +77,18 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
     if (rec) rec.stop()
     if (!text.trim() && !audio) return onClose()
     const isTask = type === 'TASK'
-    const id = await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask, filedTo: isTask ? 'Slate' : undefined })
+    // Money with an amount becomes a real spend (or several, from M-Pesa texts); without one it waits in the Notebook.
+    const spend = type === 'MONEY' && !isMpesa(text) ? parseQuick(text) : null
+    const isMoney = type === 'MONEY' && (isMpesa(text) || !!spend)
+    const id = await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask || isMoney, filedTo: isTask ? 'Slate' : isMoney ? 'Money' : undefined })
+    if (type === 'MONEY' && isMpesa(text)) {
+      const memory = await getPayeeCats()
+      await importMpesa(parseMpesa(text).map((tx) => ({ tx, as: tx.kind === 'unknown' || tx.kind === 'fuliza' || tx.kind === 'fuliza-repay' ? 'skip' : tx.kind, category: guessCategory(tx.payee, memory), source: 'other', goalId: 'kit', big: false })))
+    } else if (spend) {
+      const category = guessCategory(spend.note, await getPayeeCats())
+      await db.money.add({ kind: 'spent', amount: spend.amount, note: spend.note, payee: spend.note || undefined, category, date: ymd(), createdAt: Date.now() })
+      await rememberPayee(spend.note, category)
+    }
     // Saved before the transcript came back: let it land on the capture when it arrives.
     if (audio && busy && pending.current) pending.current.then(async (t) => {
       if (!t) return
@@ -91,6 +104,8 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
     vibrate([30, 40, 30]); onClose()
   }
 
+  const quick = type === 'MONEY' && !isMpesa(text) ? parseQuick(text) : null
+  const moneyDest = type !== 'MONEY' ? null : isMpesa(text) ? `Money, from ${parseMpesa(text).length} M-Pesa text${parseMpesa(text).length === 1 ? '' : 's'}` : quick ? `Money as a KES ${quick.amount.toLocaleString('en-KE')} spend` : 'the Notebook until it has an amount'
   const bars = [8, 14, 22, 12, 28, 18, 34, 16, 26, 10, 20, 30, 14, 24, 8, 18, 12, 26, 16, 10, 22, 14]
   return (
     <div className="sheet-back" onClick={onClose}>
@@ -106,7 +121,7 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
         </div>
         {g && <div className="row" style={{ border: '1px solid var(--line)', padding: '12px 14px', alignItems: 'flex-start' }}>
           <Icon name="spark" size={16} color="var(--ochre)" sw={2} />
-          <div style={{ flex: 1, fontSize: 15, lineHeight: 1.5, color: 'var(--muted)' }}>Looks like {g[1] === 'IDEA' ? 'an' : 'a'} <span style={{ color: 'var(--sand)' }}>{g[1].toLowerCase()}</span>. It'll go to <span style={{ color: 'var(--sand)' }}>{type === g[1] ? g[2] : RULES.find((r) => r[1] === type)?.[2] ?? 'Notebook'}</span>.
+          <div style={{ flex: 1, fontSize: 15, lineHeight: 1.5, color: 'var(--muted)' }}>Looks like {g[1] === 'IDEA' ? 'an' : 'a'} <span style={{ color: 'var(--sand)' }}>{g[1].toLowerCase()}</span>. It'll go to <span style={{ color: 'var(--sand)' }}>{moneyDest ?? (type === g[1] ? g[2] : RULES.find((r) => r[1] === type)?.[2] ?? 'Notebook')}</span>.
             <div className="meta" style={{ marginTop: 6, fontSize: 11.5 }}>Based on your words · tap a type to change</div></div>
         </div>}
         <div className="row" style={{ height: 64, border: '1px solid var(--line)', padding: '0 10px 0 14px' }}>

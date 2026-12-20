@@ -27,6 +27,7 @@ export default defineConfig({
         shortcuts: [
           { name: 'Capture', url: '/#/capture', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
           { name: 'Today', url: '/#/today', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Money', url: '/#/money', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
         ],
       },
       workbox: {
