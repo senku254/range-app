@@ -132,12 +132,10 @@ class RangeDB extends Dexie {
     this.version(4).stores({
       saves: '++id, createdAt',
     })
-    // v5: Money overhaul. M-Pesa codes are indexed so a shared text logs once; goals become pots in two books.
+    // v5: Money overhaul. M-Pesa codes are indexed so a shared text logs once.
+    // Goals become pots in two books in repairPots, after the database opens, so that step can never hold up the upgrade.
     this.version(5).stores({
       money: '++id, date, kind, goalId, createdAt, code',
-    }).upgrade(async (tx) => {
-      // The new index is what matters; if turning goals into pots fails here, repairPots does it after start-up.
-      try { await patchPots(tx.table('goals'), tx.table('board')) } catch (e) { console.error('v5 pots', e) }
     })
   }
 }
@@ -174,7 +172,7 @@ const NEW_POTS: Goal[] = [
   { id: 'home', name: 'Home', target: null, note: 'The flat: fridge, L-seat, microwave and the rest of the wishlist.', order: 6, book: 'personal', home: 'Ziidi' },
 ]
 
-/** Turns pre-v5 goals into pots: on the v5 upgrade, and after restoring an older backup or cloud copy. */
+/** Turns pre-v5 goals into pots. */
 async function patchPots(goals: Table<Goal, string>, board: Table<BoardItem, number>) {
   for (const [id, patch] of Object.entries(POT_PATCH)) {
     const g = await goals.get(id)
@@ -185,11 +183,16 @@ async function patchPots(goals: Table<Goal, string>, board: Table<BoardItem, num
   await board.toCollection().modify((b) => { b.potId ??= 'home' })
 }
 
-/** After a restore: data from before pots (no goal has a book) gets the v5 changes again. */
+/**
+ * At start-up and after a restore: goals from before pots (no goal in a book) become pots.
+ * All in one transaction, so it either finishes or changes nothing and tries again next time.
+ */
 export async function repairPots() {
-  const goals = await db.goals.toArray()
-  if (!goals.length || goals.some((g) => g.book)) return
-  await db.transaction('rw', db.goals, db.board, () => patchPots(db.goals, db.board))
+  await db.transaction('rw', db.goals, db.board, async () => {
+    const goals = await db.goals.toArray()
+    if (!goals.length || goals.some((g) => g.book)) return
+    await patchPots(db.goals, db.board)
+  })
 }
 
 export async function ensureSeed() {
