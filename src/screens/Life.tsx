@@ -1,13 +1,11 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Bill, type Cadence, type Person } from '../db'
-import { addDays, kes, vibrate, ymd } from '../lib'
-import { daysBetween, dueText, nextDue, parseYmd, personDue } from '../life'
+import { db, type Person } from '../db'
+import { addDays, vibrate, ymd } from '../lib'
+import { daysBetween, dueText, parseYmd, personDue } from '../life'
 import { Check, Icon } from '../ui/bits'
-import { Tilt } from '../ui/depth'
 import { PageHero, Section, useToast } from '../ui/layout'
 
-const CADENCE: [Cadence, string][] = [['monthly', 'Monthly'], ['yearly', 'Yearly'], ['once', 'Once']]
 const EVERY = [3, 7, 14, 30]
 
 export default function Life() {
@@ -25,8 +23,7 @@ export default function Life() {
       <PageHero art="life" outline="LIFE" kicker={<>Life · admin and people</>} title={<>Keep life <em style={{ color: 'var(--ochre)' }}>running.</em></>} sub={sub} />
       <div className="page">
         <div className="grid-12">
-          <Section className="c7" label="Bills and renewals" title="Due soon"><Bills /></Section>
-          <Section className="c5" label="Every month" title="Fixed costs"><Fixed /></Section>
+          <Section className="c12" label="Bills and renewals" title="Bills live in Money now"><BillsLink /></Section>
           <Section className="c7" label="Documents, errands, admin" title="Errands"><Errands /></Section>
           <Section className="c5" label="Stay close" title="Check-ins"><People /></Section>
         </div>
@@ -35,92 +32,18 @@ export default function Life() {
   )
 }
 
-function Bills() {
-  const bills = useLiveQuery(() => db.bills.orderBy('due').toArray(), [])
-  const [adding, setAdding] = useState(false)
-  const [toast, show] = useToast()
+/** Bills moved to Money (Plan), where they come off the top of the payday plan. */
+function BillsLink() {
+  const bills = useLiveQuery(() => db.bills.orderBy('due').limit(3).toArray(), [])
   const today = ymd()
-  const pay = async (b: Bill) => {
-    vibrate([30, 40, 30])
-    if (b.logToMoney) await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, date: today, createdAt: Date.now() })
-    if (b.cadence === 'once') await db.bills.delete(b.id!)
-    else await db.bills.update(b.id!, { due: nextDue(b.due, b.cadence) })
-    show(`${b.name} paid${b.logToMoney ? ` · KES ${kes(b.amount)} logged in Money` : ''}`)
-  }
   return (
-    <div className="card">
-      {!bills?.length && !adding && <p className="empty">Add rent, internet, phone, subscriptions and yearly renewals. RANGE puts them on Today before they're due, and logs them in Money when you mark them paid.</p>}
-      <div className="rows">
-        {bills?.map((b) => {
-          const n = daysBetween(today, b.due)
-          const tone = n < 0 ? 'var(--red)' : n <= 2 ? 'var(--orange)' : n <= 7 ? 'var(--bone)' : 'var(--dim)'
-          return (
-            <div key={b.id} className="row-item">
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="t">{b.name}</div>
-                <div className="s"><b style={{ color: tone }}>{dueText(b.due, today)}</b> · KES {kes(b.amount)} · {b.cadence}</div>
-              </div>
-              <button className={`btn sm${n <= 2 ? ' light' : ''}`} onClick={() => pay(b)}>Paid</button>
-              <button className="iconbtn" aria-label={`Delete ${b.name}`} onClick={() => db.bills.delete(b.id!)}><Icon name="x" size={16} /></button>
-            </div>
-          )
-        })}
+    <a href="#/money/plan" className="card cut row" style={{ color: 'inherit', gap: 16, flexWrap: 'wrap', maxWidth: 760 }}>
+      <div style={{ flex: 1, minWidth: 220 }}>
+        <div style={{ fontSize: 16 }}>{bills?.length ? bills.map((b) => `${b.name} ${dueText(b.due, today).toLowerCase()}`).join(' · ') : 'No bills yet.'}</div>
+        <div className="small" style={{ marginTop: 4 }}>Rent, the loan and subscriptions sit in Money › Plan, where they come off the top of your payday plan and log under Bills when paid.</div>
       </div>
-      {adding ? <BillForm onDone={() => setAdding(false)} /> : <button className="btn sm" style={{ marginTop: 12 }} onClick={() => setAdding(true)}><Icon name="plus" size={16} />Add a bill</button>}
-      {toast}
-    </div>
-  )
-}
-
-function BillForm({ onDone }: { onDone: () => void }) {
-  const [name, setName] = useState('')
-  const [amount, setAmount] = useState('')
-  const [cadence, setCadence] = useState<Cadence>('monthly')
-  const [due, setDue] = useState(ymd())
-  const [log, setLog] = useState(true)
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const n = Number(amount.replace(/[, ]/g, ''))
-    if (!name.trim() || !n) return
-    await db.bills.add({ name: name.trim(), amount: n, cadence, due, logToMoney: log, createdAt: Date.now() })
-    onDone()
-  }
-  return (
-    <form onSubmit={save} className="stack" style={{ gap: 14, marginTop: 14, paddingTop: 16, borderTop: '1px solid var(--line)' }}>
-      <div className="row" style={{ gap: 10, alignItems: 'flex-end' }}>
-        <label className="field" style={{ flex: 2 }}><span className="label">Bill</span><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Home internet" /></label>
-        <label className="field" style={{ flex: 1 }}><span className="label">KES</span><input className="input" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="3,000" /></label>
-      </div>
-      <div className="row" style={{ gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-        <div className="field"><span className="label">Repeats</span><div className="chips">{CADENCE.map(([k, l]) => <button type="button" key={k} className={`chip${cadence === k ? ' on' : ''}`} onClick={() => setCadence(k)}>{l.toUpperCase()}</button>)}</div></div>
-        <label className="field" style={{ flex: 1, minWidth: 150 }}><span className="label">Next due</span><input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value || ymd())} /></label>
-      </div>
-      <button type="button" className="row" onClick={() => setLog(!log)} aria-pressed={log} style={{ border: 0, background: 'transparent', padding: 0, gap: 12, textAlign: 'left', fontSize: 15, color: 'var(--muted)' }}>
-        <Check on={log} />Log it in Money as spent when I mark it paid
-      </button>
-      <div className="row" style={{ gap: 8 }}><button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn light" style={{ flex: 2 }}>Save bill</button></div>
-    </form>
-  )
-}
-
-function Fixed() {
-  const bills = useLiveQuery(() => db.bills.toArray(), [])
-  const monthly = (bills ?? []).filter((b) => b.cadence === 'monthly').reduce((a, b) => a + b.amount, 0)
-  const yearly = (bills ?? []).filter((b) => b.cadence === 'yearly').reduce((a, b) => a + b.amount, 0)
-  const total = monthly + yearly / 12
-  return (
-    <Tilt className="card cut" max={5}>
-      <div className="label">Per month, with yearly renewals spread out</div>
-      <div className="row" style={{ alignItems: 'baseline', gap: 10, marginTop: 10 }}>
-        <span className="dot" style={{ fontSize: 44, lineHeight: .9 }}>{kes(total)}</span><span style={{ fontSize: 16, color: 'var(--muted)' }}>KES</span>
-      </div>
-      <div className="rows" style={{ marginTop: 14 }}>
-        <div className="kv"><span className="small" style={{ fontSize: 15 }}>Monthly bills</span><span className="mono">{kes(monthly)}</span></div>
-        <div className="kv"><span className="small" style={{ fontSize: 15 }}>Yearly ÷ 12</span><span className="mono">{kes(yearly / 12)}</span></div>
-        <div className="kv"><span className="small" style={{ fontSize: 15 }}>3 months covered</span><span className="mono" style={{ color: 'var(--fluoro)' }}>{kes(total * 3)}</span></div>
-      </div>
-      <p className="small" style={{ margin: '10px 0 0' }}>Use the last line as your emergency fund target in Money.</p>
-    </Tilt>
+      <span className="row" style={{ gap: 8, color: 'var(--ochre)' }}>Open bills<Icon name="arrow" size={16} /></span>
+    </a>
   )
 }
 

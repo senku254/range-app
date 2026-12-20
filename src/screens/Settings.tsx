@@ -27,6 +27,7 @@ export default function Settings() {
   const focusMinutes = useLiveQuery(() => getKV('focusMinutes', 30), [])
   const model = useLiveQuery(() => getKV('model', 'gemini-flash-latest'), [])
   const hasKey = useLiveQuery(() => getKV('geminiKey', '').then(Boolean), [])
+  const rewardsOn = useLiveQuery(() => getKV('rewardsOn', false), [])
   const [key, setKey] = useState('')
   const [aiMsg, setAiMsg] = useState('')
   const [perm, setPerm] = useState(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported')
@@ -55,6 +56,13 @@ export default function Settings() {
           {perm !== 'granted' && perm !== 'unsupported' && <button className="btn light sm" onClick={async () => setPerm(await Notification.requestPermission())}>Turn on</button>}
           {perm === 'granted' && <button className="btn sm" onClick={() => notify('RANGE', 'Notifications work. Focus timers will ping you here.')}>Test</button>}
         </Field>
+      </Section>
+
+      <Section title="Rewards" label="XP, levels and badges">
+        <Field label={rewardsOn ? 'On: XP pops, levels and the level card on Today' : 'Off: quiet. Streaks and badges still count in Rewards'}>
+          <button className={`btn sm${rewardsOn ? '' : ' light'}`} onClick={() => setKV('rewardsOn', !rewardsOn)}>{rewardsOn ? 'Turn off' : 'Turn on'}</button>
+        </Field>
+        <p style={note}>Off by default. Nothing is lost while it's off: XP is worked out from what you log, so turning it back on shows everything you've earned.</p>
       </Section>
 
       <Section title="Calendar" label="Google Calendar, read only">

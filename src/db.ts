@@ -9,10 +9,17 @@ export interface CourtDay { date: string; status: 'went' | 'skipped' }
 export interface Gate { id: string; label: string; value: number; target: number; note: string; order: number }
 export interface VentureTask { id?: number; title: string; done: boolean; doneAt?: number; order: number }
 export type MoneyKind = 'spent' | 'earned' | 'saved'
-export interface MoneyEntry { id?: number; kind: MoneyKind; amount: number; note: string; goalId?: string; date: string; createdAt: number }
-export interface Goal { id: string; name: string; target: number | null; note: string; order: number }
-export interface BoardItem { id?: number; name: string; status: 'done' | 'next' | 'later'; order: number }
-export interface Job { id?: number; code: string; title: string; client: string; kind: string; stage: number; due: string; notes: string; createdAt: number }
+/**
+ * spent = money out (`category`; `big` keeps it outside the daily cap; `potId` = paid out of a pot; `preset` and `alt`
+ * = the one-tap spend it came from and the cheaper option it replaced). earned = money in, with a `source`.
+ * saved = moved into the pot `goalId` (negative moves it back out). `code` = the M-Pesa code, so a text logs once.
+ */
+export interface MoneyEntry { id?: number; kind: MoneyKind; amount: number; note: string; goalId?: string; date: string; createdAt: number; category?: string; big?: boolean; potId?: string; source?: string; payee?: string; code?: string; preset?: string; alt?: number }
+/** A pot. `book` keeps RANGE money apart from your own; `step` raises the monthly amount from a month on; `auto` = the target follows your costs. */
+export interface Goal { id: string; name: string; target: number | null; note: string; order: number; book?: 'personal' | 'business'; by?: string; monthly?: number; step?: { from: string; monthly: number }; home?: string; rate?: number; auto?: boolean }
+/** A wishlist item. `addedAt` starts the 72-hour cooling-off; buying pays for it out of `potId`. */
+export interface BoardItem { id?: number; name: string; status: 'done' | 'next' | 'later'; order: number; price?: number; potId?: string; addedAt?: number; boughtAt?: number }
+export interface Job { id?: number; code: string; title: string; client: string; kind: string; stage: number; due: string; notes: string; createdAt: number; fee?: number; paidAt?: number }
 export interface Preset { id?: number; title: string; kind: 'CST' | 'PROMPT' | 'CHEAT'; source: string; body: string }
 export interface KV { key: string; value: unknown }
 // Body
@@ -25,7 +32,8 @@ export interface HabitDay { key: string; habitId: number; date: string }
 export interface SleepNight { date: string; hours: number }
 // Life
 export type Cadence = 'monthly' | 'yearly' | 'once'
-export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number }
+/** `ends` = the last payment (a loan); after it the bill drops off. */
+export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number; ends?: string }
 /** `log` keeps every check-in date (for rewards); `last` is the latest, for the due date. */
 export interface Person { id?: number; name: string; every: number; last: string; note: string; log?: string[]; createdAt: number }
 export interface Errand { id?: number; title: string; due: string; done: boolean; doneAt?: number; createdAt: number }
@@ -124,6 +132,10 @@ class RangeDB extends Dexie {
     this.version(4).stores({
       saves: '++id, createdAt',
     })
+    // v5: Money overhaul. M-Pesa codes are indexed so a shared text logs once; goals become pots in two books.
+    this.version(5).stores({
+      money: '++id, date, kind, goalId, createdAt, code',
+    }).upgrade((tx) => patchPots(tx.table('goals'), tx.table('board')))
   }
 }
 export const db = new RangeDB()
@@ -144,6 +156,36 @@ export const PHASES = [
 
 /** RANGE Kit base-case kit fund path (KES, saved towards first kit), from the 5-year model. */
 export const KIT_PATH = [5000, 2000, 1472, 9418, 25835, 43725, 64560, 95285, 122010, 158625, 191240, 235134]
+
+/** What the old goals become as pots (v5). */
+const POT_PATCH: Record<string, Partial<Goal>> = {
+  kit: { name: 'Kit fund · first 2-light kit', book: 'business', by: '2027-12-01', monthly: 8000, step: { from: '2027-05', monthly: 15000 }, home: 'Ziidi', note: 'RANGE money. 8,000 a month, 15,000 from May 2027, plus every design gig. Buy in December 2027.' },
+  reserve: { book: 'business', home: 'Ziidi', note: '10% of every RANGE Kit commission, kept apart.' },
+  laptop: { book: 'personal', note: 'After the kit.' },
+  emergency: { book: 'personal', auto: true, home: 'Ziidi', note: 'Three months of bills and everyday spending. The target follows your costs.' },
+}
+const NEW_POTS: Goal[] = [
+  { id: 'bigbuys', name: 'Big buys', target: null, note: 'Appliances and one-offs, kept out of the daily cap.', order: 5, book: 'personal', home: 'Ziidi' },
+  { id: 'home', name: 'Home', target: null, note: 'The flat: fridge, L-seat, microwave and the rest of the wishlist.', order: 6, book: 'personal', home: 'Ziidi' },
+]
+
+/** Turns pre-v5 goals into pots: on the v5 upgrade, and after restoring an older backup or cloud copy. */
+async function patchPots(goals: Table<Goal, string>, board: Table<BoardItem, number>) {
+  for (const [id, patch] of Object.entries(POT_PATCH)) {
+    const g = await goals.get(id)
+    // An emergency target you typed yourself stays yours.
+    if (g) await goals.update(id, id === 'emergency' && g.target ? { ...patch, auto: false } : patch)
+  }
+  for (const p of NEW_POTS) if (!(await goals.get(p.id))) await goals.put(p)
+  await board.toCollection().modify((b) => { b.potId ??= 'home' })
+}
+
+/** After a restore: data from before pots (no goal has a book) gets the v5 changes again. */
+export async function repairPots() {
+  const goals = await db.goals.toArray()
+  if (!goals.length || goals.some((g) => g.book)) return
+  await db.transaction('rw', db.goals, db.board, () => patchPots(db.goals, db.board))
+}
 
 export async function ensureSeed() {
   if (await db.kv.get('seeded')) return
@@ -167,15 +209,16 @@ export async function ensureSeed() {
     ]
     await db.ventureTasks.bulkAdd(ninety.map((title, i) => ({ title, done: false, order: i })))
     await db.goals.bulkPut([
-      { id: 'kit', name: 'Kit fund · first 2-light kit', target: 215000, note: '8,000 a month, 15,000 from May, plus commission. Buy in December 2027.', order: 1 },
-      { id: 'reserve', name: 'Damage reserve', target: null, note: '10% of every commission, kept separate.', order: 2 },
-      { id: 'laptop', name: 'Laptop upgrade', target: null, note: 'After the kit.', order: 3 },
-      { id: 'emergency', name: 'Emergency fund', target: null, note: 'Months of costs you want covered.', order: 4 },
+      { id: 'kit', name: 'Kit fund · first 2-light kit', target: 215000, note: '', order: 1, ...POT_PATCH.kit },
+      { id: 'reserve', name: 'Damage reserve', target: null, note: '', order: 2, ...POT_PATCH.reserve },
+      { id: 'laptop', name: 'Laptop upgrade', target: null, note: '', order: 3, ...POT_PATCH.laptop },
+      { id: 'emergency', name: 'Emergency fund', target: null, note: '', order: 4, ...POT_PATCH.emergency },
+      ...NEW_POTS,
     ])
     await db.board.bulkAdd([
       ['Mattress', 'done'], ['Duvet', 'done'], ['Bedsheets', 'next'], ['L-seat', 'next'], ['Fridge', 'next'], ['Microwave', 'next'],
       ['TV', 'later'], ['TV stand', 'later'], ['Carpet', 'later'], ['Sound system', 'later'],
-    ].map(([name, status], i) => ({ name, status: status as BoardItem['status'], order: i })))
+    ].map(([name, status], i) => ({ name, status: status as BoardItem['status'], order: i, potId: 'home' })))
     await db.presets.bulkAdd([
       { kind: 'CST', title: 'Sony A7 III · S-Log3 → Rec.709', source: 'RESOLVE · CST', body: 'Color Space Transform node after your balance node.\nInput color space: Sony S-Gamut3.Cine\nInput gamma: Sony S-Log3\nOutput color space: Rec.709\nOutput gamma: Gamma 2.4\nTone mapping: Luminance mapping' },
       { kind: 'CST', title: 'Sony A7 III · HLG → Rec.709', source: 'RESOLVE · CST', body: 'Input color space: Rec.2020\nInput gamma: Rec.2100 HLG\nOutput color space: Rec.709\nOutput gamma: Gamma 2.4\nTone mapping: Luminance mapping' },
@@ -231,4 +274,5 @@ export async function importAll(json: { app?: string; data?: Record<string, unkn
       if (keep.length) await t.bulkPut(keep as never[])
     }
   })
+  await repairPots()
 }

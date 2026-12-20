@@ -21,6 +21,9 @@ import Ideas from './screens/Ideas'
 import Rewards from './screens/Rewards'
 import { RewardLayer } from './ui/reward'
 import ShareSheet, { readShare } from './screens/ShareSheet'
+import MoneyLog, { type LogInit } from './screens/MoneyLog'
+import { isMpesa } from './money'
+import { useLiveQuery } from 'dexie-react-hooks'
 
 export type Route = 'today' | 'wake' | 'ventures' | 'money' | 'studio' | 'ideas' | 'body' | 'life' | 'rewards' | 'review' | 'interests' | 'settings' | 'ask'
 const ROUTES: Route[] = ['today', 'wake', 'ventures', 'money', 'studio', 'ideas', 'body', 'life', 'rewards', 'review', 'interests', 'settings', 'ask']
@@ -43,8 +46,18 @@ export default function App() {
   const [{ route, capture: capFromHash, sub }, setNav] = useState(readHash)
   const [capture, setCapture] = useState(capFromHash)
   const [palette, setPalette] = useState(false)
-  const [shared, setShared] = useState<string | null>(readShare)
+  // What another app shared at start-up. An M-Pesa text goes straight to the money sheet; links go to the share sheet.
+  const [boot] = useState<string | null>(readShare)
+  const [shared, setShared] = useState<string | null>(boot && !isMpesa(boot) ? boot : null)
   const [menu, setMenu] = useState(false)
+  const [moneyLog, setMoneyLog] = useState<LogInit | null>(boot && isMpesa(boot) ? { mode: 'mpesa', text: boot } : null)
+  // XP pops and level-ups only when you've turned rewards on (Settings).
+  const rewardsOn = useLiveQuery(() => getKV('rewardsOn', false), [])
+  useEffect(() => {
+    const f = (e: Event) => setMoneyLog((e as CustomEvent<LogInit>).detail ?? {})
+    addEventListener('range:money-log', f)
+    return () => removeEventListener('range:money-log', f)
+  }, [])
   const desktop = useMedia('(min-width: 1100px)')
   const tablet = useMedia('(min-width: 760px)')
 
@@ -86,7 +99,7 @@ export default function App() {
   const screen = {
     today: <Today desktop={tablet} onCapture={openCapture} />,
     ventures: <Ventures />,
-    money: <Money />,
+    money: <Money sub={sub} />,
     studio: <Studio sub={sub} />,
     ideas: <Ideas sub={sub} />,
     rewards: <Rewards />,
@@ -115,8 +128,9 @@ export default function App() {
       {!tablet && <BottomNav route={route} onCapture={openCapture} />}
       {menu && <MoreSheet route={route} onClose={() => setMenu(false)} />}
       {capture && <CaptureSheet onClose={closeCapture} />}
-      <RewardLayer />
+      {rewardsOn && <RewardLayer />}
       {shared !== null && <ShareSheet text={shared} onClose={() => setShared(null)} />}
+      {moneyLog && <MoneyLog init={moneyLog} onClose={() => setMoneyLog(null)} />}
       {palette && <Palette onClose={() => setPalette(false)} onCapture={() => { setPalette(false); setCapture(true) }} />}
     </div>
   )
@@ -124,10 +138,10 @@ export default function App() {
 
 const NAV: { r: Route; label: string; icon: string; art?: string; sub?: string }[] = [
   { r: 'today', label: 'Today', icon: 'today' },
-  { r: 'ventures', label: 'Ventures', icon: 'ventures', art: 'ventures' },
+  { r: 'ideas', label: 'Ideas', icon: 'idea', art: 'notebook', sub: 'Boards, moodboards, shot lists' },
   { r: 'money', label: 'Money', icon: 'money', art: 'kit' },
   { r: 'studio', label: 'Studio', icon: 'studio', art: 'studio' },
-  { r: 'ideas', label: 'Ideas', icon: 'idea', art: 'notebook', sub: 'Boards, moodboards, shot lists' },
+  { r: 'ventures', label: 'Ventures', icon: 'ventures', art: 'ventures', sub: 'RANGE Kit plan, gates, 90 days' },
   { r: 'body', label: 'Body', icon: 'body', art: 'body', sub: 'Training, habits, sleep' },
   { r: 'life', label: 'Life', icon: 'life', art: 'life', sub: 'Bills, errands, people' },
   { r: 'rewards', label: 'Rewards', icon: 'trophy', art: 'wake', sub: 'Level, streak, badges' },

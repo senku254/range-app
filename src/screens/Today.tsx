@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, getKV, setKV, type Tag, KIT_PATH } from '../db'
+import { db, getKV, setKV, type Tag } from '../db'
 import { addDays, hhmm, kes, monthName, notify, vibrate, ymd } from '../lib'
 import { askRange, localBriefing } from '../ai'
 import { eventTime, eventsOn, refreshCalendar, refreshFeeds, DEFAULT_TOPICS, timeAgo, type CalCache, type FeedCache, type CalEvent } from '../online'
@@ -12,6 +12,9 @@ import { findLinks } from '../embed'
 import { RefStrip } from './Ideas'
 import { PractiseCard } from './Skills'
 import { Flame, LevelCard, useGame, XPBar } from '../ui/reward'
+import { DEFAULT_PLAN, DEFAULT_PRESETS, envTone, envelope, getFuliza, getPlan, getPresets, inPaydayWindow, potBalance, type Preset } from '../money'
+import { logPreset, openMoneyLog } from './MoneyLog'
+import { useToast } from '../ui/layout'
 import type { Game } from '../game'
 import type { Idea, IdeaItem } from '../db'
 
@@ -67,7 +70,6 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   const minutes = useLiveQuery(() => getKV('focusMinutes', 30), [])
   const courtTime = useLiveQuery(() => getKV('courtTime', '06:00'), [])
   const unsorted = useLiveQuery(() => db.captures.filter((c) => !c.filed).count(), [])
-  const kitSaved = useLiveQuery(() => db.money.where('goalId').equals('kit').filter((m) => m.kind === 'saved').toArray().then((r) => r.reduce((a, b) => a + b.amount, 0)), [])
   const cal = useLiveQuery(() => getKV<CalCache | null>('calendarCache', null), [])
   const hasCal = useLiveQuery(() => getKV('calendarUrl', '').then(Boolean), [])
   const feed = useLiveQuery(() => getKV<FeedCache | null>('feedCache', null), [])
@@ -75,7 +77,8 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
   const life = useLiveQuery(() => lifeDue(today), [today])
   const spot = useLiveQuery(() => db.ideas.filter((i) => i.spotlight && i.status !== 'done').toArray(), [])
   const spotItems = useLiveQuery(() => spot?.length ? db.ideaItems.where('ideaId').anyOf(spot.map((i) => i.id!)).sortBy('order') : [], [spot?.map((i) => i.id).join()])
-  const game = useGame()
+  const rewardsOn = useLiveQuery(() => getKV('rewardsOn', false), [])
+  const game = useGame(!!rewardsOn)
   useEffect(() => {
     refreshCalendar()
     getKV('interests', DEFAULT_TOPICS).then((t) => refreshFeeds(t))
@@ -164,9 +167,9 @@ export default function Today({ desktop }: { desktop: boolean; onCapture: () => 
           </Step>
           <section className={`reveal ${g('c5')}`} style={{ display: 'grid', gap: 'var(--gap)', alignContent: 'start' }}>
             {!desktop && <div className="label" style={{ marginTop: 8 }}>Also today</div>}
-            <LevelCard g={game} />
+            <MoneyCard today={today} />
+            {rewardsOn && <LevelCard g={game} />}
             <PractiseCard />
-            <KitCard saved={kitSaved ?? 0} now={now} />
             <div className="grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <Tile href="#/review" art="review" title={reviewDue ? 'Review due' : 'Review'} sub={reviewDue ?? 'Week · month · quarter'} hot={!!reviewDue} />
               <Tile href="#/studio" art="notebook" title="Notebook" sub={unsorted ? `${unsorted} to sort` : 'All sorted'} hot={!!unsorted} />
@@ -267,7 +270,7 @@ function Hero({ now, running, headline, lock, briefing, doneCount, nextKey, game
         <div className="row" style={{ marginTop: 22, gap: 12, flexWrap: 'wrap' }}>
           <button className="btn primary cut stamp" onClick={jump}>{nextLabel[nextKey]}<Icon name="arrow" size={18} color="#0B0B0C" sw={2.4} /></button>
           <div className="stack" style={{ gap: 6 }}>
-            <span className="label">Call sheet · {doneCount} of 3{doneCount === 3 ? ' · wrapped' : ' · +50 XP'}</span>
+            <span className="label">Call sheet · {doneCount} of 3{doneCount === 3 ? ' · wrapped' : game ? ' · +50 XP' : ''}</span>
             <div className="row" style={{ gap: 4 }}>{[0, 1, 2].map((i) => <span key={i} style={{ width: 34, height: 6, background: i < doneCount ? 'var(--fluoro)' : '#2E3036' }} />)}</div>
           </div>
           {game && <a href="#/rewards" className="stack" aria-label={`Level ${game.level}, ${game.streak} day streak`} style={{ gap: 6, color: 'inherit', minWidth: 132 }}>
@@ -552,20 +555,41 @@ function OffClock({ feed }: { feed: FeedCache | null }) {
   )
 }
 
-function KitCard({ saved, now }: { saved: number; now: Date }) {
-  const plan = now.getFullYear() < 2027 ? `Plan starts January 2027 with KES ${kes(KIT_PATH[0])}` : `Plan for ${monthName(now)}: KES ${kes(KIT_PATH[now.getMonth()])}`
+/** Money on Today: what's safe to spend, the week's envelope, one-tap spends and the kit fund. */
+function MoneyCard({ today }: { today: string }) {
+  const entries = useLiveQuery(() => db.money.toArray(), [])
+  const plan = useLiveQuery(() => getPlan(), [])
+  const presets = useLiveQuery(() => getPresets(), [])
+  const fuliza = useLiveQuery(() => getFuliza(), [])
+  const paydays = useLiveQuery(() => getKV<string[]>('paydaysDone', []), [])
+  const [toast, show] = useToast()
+  if (!entries) return <div className="card" style={{ minHeight: 220 }} />
+  const env = envelope(entries, plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today)
+  const kit = potBalance(entries, 'kit')
+  const payday = plan ? inPaydayWindow(plan.payday) : null
+  const over = env.safe < 0
+  const tap = async (p: Preset) => { if (await logPreset(p)) show(`${p.label} · KES ${kes(p.amount)} logged`) }
   return (
-    <Tilt className="card cut" style={{ padding: 0, overflow: 'hidden' }}>
+    <Tilt className="card cut" style={{ padding: 0, overflow: 'hidden' }} max={3}>
       <a href="#/money" style={{ color: 'inherit', display: 'block' }}>
-        <Art name="kit" height={96}>
-          <div style={{ position: 'absolute', left: 'var(--card-pad)', bottom: 12 }}><Label style={{ color: 'var(--bone)' }}>Kit fund · first 2-light kit</Label></div>
+        <Art name="kit" height={84}>
+          <div style={{ position: 'absolute', left: 'var(--card-pad)', bottom: 12 }}><Label style={{ color: 'var(--bone)' }}>Money · safe to spend today</Label></div>
         </Art>
-        <div style={{ padding: 'var(--card-pad)', paddingTop: 14 }}>
-          <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><span className="dot" style={{ fontSize: 38, lineHeight: 1 }}>{kes(saved)}</span><span className="small">of KES 215,000</span></div>
-          <div style={{ marginTop: 12 }}><Seg pct={saved / 215000 * 100} h={8} /></div>
-          <div className="small" style={{ marginTop: 10 }}>{plan}</div>
+        <div style={{ padding: 'var(--card-pad)', paddingTop: 14, paddingBottom: 0 }}>
+          <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><span className="dot" style={{ fontSize: 44, lineHeight: 1, color: over ? 'var(--red)' : 'var(--fluoro)' }}>{over ? `−${kes(-env.safe)}` : kes(env.safe)}</span><span className="small">{over ? 'over today' : 'KES'}</span></div>
+          <div style={{ marginTop: 10 }}><Seg pct={env.pct * 100} h={8} color={envTone(env.pct)} /></div>
+          <div className="small" style={{ marginTop: 8 }}>{kes(env.spent)} of {kes(env.weekCap)} this week · kit fund {kes(kit)} of 215,000</div>
+          {fuliza && fuliza.owed > 0 && <div className="small" style={{ marginTop: 4, color: 'var(--orange)' }}>Fuliza: KES {kes(fuliza.owed)} owed{fuliza.due ? `, due ${dueText(fuliza.due, today).toLowerCase()}` : ''}</div>}
+          {payday && paydays && !paydays.includes(payday) && <div className="small" style={{ marginTop: 4, color: 'var(--fluoro)' }}>Payday: split the salary in Money › Plan</div>}
         </div>
       </a>
+      <div style={{ padding: 'var(--card-pad)', paddingTop: 12 }}>
+        <div className="chips">
+          {(presets ?? DEFAULT_PRESETS).slice(0, 3).map((p) => <button key={p.label} className="chip" onClick={() => tap(p)}>{p.label.toUpperCase()}{p.amount ? ` ${kes(p.amount)}` : ''}</button>)}
+          <button className="chip on" onClick={() => openMoneyLog({ mode: 'spend' })}>+ SPEND</button>
+        </div>
+      </div>
+      {toast}
     </Tilt>
   )
 }

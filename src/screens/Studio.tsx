@@ -1,27 +1,27 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { transcribe, aiErrorText } from '../ai'
-import { db, type Capture } from '../db'
-import { vibrate } from '../lib'
+import { db, type Capture, type Job } from '../db'
+import { kes, vibrate, ymd } from '../lib'
+import { routeIncome } from '../money'
 import { Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs } from '../ui/layout'
 import { SkillLibrary, SuggestList, useSuggest } from './Skills'
 
 const STAGES = ['Brief', 'Refs', 'Draft', 'Revisions', 'Delivered']
-type T = 'jobs' | 'skills' | 'notebook' | 'presets' | 'prompts'
+type T = 'jobs' | 'skills' | 'notebook' | 'notes'
 const L = ({ children, color }: { children: React.ReactNode; color?: string }) => <div className="label" style={{ color }}>{children}</div>
-const TABS = [['jobs', 'Jobs'], ['skills', 'Skills'], ['notebook', 'Notebook'], ['presets', 'Presets'], ['prompts', 'Prompts']] as const
+const TABS = [['jobs', 'Jobs'], ['skills', 'Skills'], ['notebook', 'Notebook'], ['notes', 'Kit notes']] as const
 const SUB: Record<T, string> = {
   jobs: 'Client edits, posters and RANGE work, from brief to delivered.',
   skills: 'Tutorials and references you saved, matched back to your shoots, edits, posters and court.',
   notebook: 'Everything you captured. Keep it, send it to the slate, or turn a voice note into text.',
-  presets: 'Resolve colour transforms and camera notes, ready to copy.',
-  prompts: 'Higgsfield and poster prompts you reuse.',
+  notes: 'Resolve colour transforms, camera notes and the prompts you reuse, ready to copy.',
 }
 
 export default function Studio({ sub }: { sub?: string }) {
-  const [tab, setTab] = useState<T>(TABS.some(([k]) => k === sub) ? sub as T : 'jobs')
+  const [tab, setTab] = useState<T>(sub === 'presets' || sub === 'prompts' ? 'notes' : TABS.some(([k]) => k === sub) ? sub as T : 'jobs')
   const active = useLiveQuery(() => db.jobs.filter((j) => j.stage < 4).count(), [])
   return (
     <div className="cinema" style={{ minHeight: '100dvh', background: 'var(--umber)', color: 'var(--sand)' }}>
@@ -32,8 +32,7 @@ export default function Studio({ sub }: { sub?: string }) {
         {tab === 'jobs' && <Jobs />}
         {tab === 'skills' && <SkillLibrary />}
         {tab === 'notebook' && <Notebook />}
-        {tab === 'presets' && <Presets kinds={['CST', 'CHEAT']} />}
-        {tab === 'prompts' && <Presets kinds={['PROMPT']} />}
+        {tab === 'notes' && <Presets kinds={['CST', 'CHEAT', 'PROMPT']} />}
       </div>
     </div>
   )
@@ -61,13 +60,50 @@ function Jobs() {
           <div className="between" style={{ marginTop: 4 }}><span style={{ fontSize: 15, color: 'var(--muted)' }}>{STAGES[j.stage]}</span>
             <button onClick={() => { vibrate(20); db.jobs.update(j.id!, { stage: Math.min(4, j.stage + 1) }) }} className="textbtn">{j.stage === 3 ? 'Delivered' : `To ${STAGES[j.stage + 1].toLowerCase()}`} <Icon name="arrow" size={14} /></button></div>
           {j.stage >= 1 && <JobTips title={j.title} kind={j.kind} stage={j.stage} />}
+          <JobFee j={j} />
         </Tilt>
       ))}
       </div>
       {!active.length && <p className="empty">No active jobs. Add a client edit or a poster gig.</p>}
       {adding ? <JobForm onDone={() => setAdding(false)} count={jobs?.length ?? 0} /> :
         <button className="btn ochre" style={{ marginTop: 16 }} onClick={() => setAdding(true)}><Icon name="plus" size={16} />New job</button>}
-      {!!delivered.length && <div style={{ marginTop: 32, maxWidth: 760 }}><h2 className="h-section" style={{ marginBottom: 8 }}>Delivered</h2><div className="rows">{delivered.slice(0, 8).map((j) => <div key={j.id} className="row-item"><span className="t" style={{ flex: 1, color: 'var(--muted)' }}>{j.title}</span><button onClick={() => db.jobs.delete(j.id!)} aria-label="Remove" className="iconbtn"><Icon name="x" size={16} /></button></div>)}</div></div>}
+      {!!delivered.length && <div style={{ marginTop: 32, maxWidth: 760 }}><h2 className="h-section" style={{ marginBottom: 8 }}>Delivered</h2><div className="rows">{delivered.slice(0, 8).map((j) => <div key={j.id} className="row-item"><span className="t" style={{ flex: 1, color: 'var(--muted)' }}>{j.title}</span><JobFee j={j} inline /><button onClick={() => db.jobs.delete(j.id!)} aria-label="Remove" className="iconbtn"><Icon name="x" size={16} /></button></div>)}</div></div>}
+    </div>
+  )
+}
+
+/**
+ * The fee on a job, and Paid: logs it as design-gig income and, by your rule, moves all of it to the RANGE Kit fund.
+ * RANGE's own jobs aren't gigs, so they log as Other and stay put.
+ */
+function JobFee({ j, inline }: { j: Job; inline?: boolean }) {
+  const [edit, setEdit] = useState(false)
+  const [v, setV] = useState(String(j.fee ?? ''))
+  const paid = async () => {
+    if (!j.fee) return setEdit(true)
+    const fee = j.fee
+    const gig = !j.client.startsWith('RANGE')
+    const createdAt = Date.now(); const date = ymd()
+    // One transaction that checks paidAt first, so a double tap can't log the fee twice.
+    const logged = await db.transaction('rw', db.jobs, db.money, async () => {
+      if ((await db.jobs.get(j.id!))?.paidAt) return false
+      await db.jobs.update(j.id!, { paidAt: createdAt })
+      await db.money.add({ kind: 'earned', amount: fee, note: `${j.code} ${j.title}`, source: gig ? 'gig' : 'other', date, createdAt })
+      if (gig) for (const m of routeIncome('gig', fee)) await db.money.add({ kind: 'saved', amount: m.amount, goalId: m.goalId, note: `${j.title}: ${m.why}`, date, createdAt })
+      return true
+    })
+    if (logged) vibrate([30, 40, 30])
+  }
+  if (edit) return (
+    <form className="row" style={{ gap: 6, marginTop: inline ? 0 : 12 }} onSubmit={async (e) => { e.preventDefault(); await db.jobs.update(j.id!, { fee: Number(v.replace(/[, ]/g, '')) || undefined }); setEdit(false) }}>
+      <input className="input" aria-label={`Fee for ${j.title}`} inputMode="numeric" autoFocus placeholder="KES" value={v} onChange={(e) => setV(e.target.value)} style={{ width: 110, padding: '8px 10px' }} /><button className="btn sm ochre">Set</button>
+    </form>
+  )
+  if (j.paidAt) return <span className="small" style={{ marginTop: inline ? 0 : 12, display: 'block', color: 'var(--ochre)' }}>Paid · KES {kes(j.fee ?? 0)}</span>
+  return (
+    <div className="row" style={{ gap: 12, marginTop: inline ? 0 : 12 }}>
+      <button className="textbtn quiet" onClick={() => setEdit(true)}>{j.fee ? `KES ${kes(j.fee)}` : 'Add fee'}</button>
+      {(j.stage >= 4 || inline) && <button className="textbtn" onClick={paid}>Paid</button>}
     </div>
   )
 }
@@ -82,17 +118,20 @@ function JobTips({ title, kind, stage }: { title: string; kind: string; stage: n
 }
 
 function JobForm({ onDone, count }: { onDone: () => void; count: number }) {
-  const [title, setTitle] = useState(''); const [client, setClient] = useState('CLIENT'); const [kind, setKind] = useState('POSTER'); const [due, setDue] = useState('')
+  const [title, setTitle] = useState(''); const [client, setClient] = useState('CLIENT'); const [kind, setKind] = useState('POSTER'); const [due, setDue] = useState(''); const [fee, setFee] = useState('')
   const inp = {}
   return (
     <form className="card cut stack" style={{ gap: 14, marginTop: 16, maxWidth: 620 }}
-      onSubmit={(e) => { e.preventDefault(); if (!title.trim()) return; db.jobs.add({ code: `J-${String(count + 1).padStart(3, '0')}`, title: title.trim(), client, kind, stage: 0, due, notes: '', createdAt: Date.now() }); onDone() }}>
+      onSubmit={(e) => { e.preventDefault(); if (!title.trim()) return; db.jobs.add({ code: `J-${String(count + 1).padStart(3, '0')}`, title: title.trim(), client, kind, stage: 0, due, notes: '', fee: Number(fee.replace(/[, ]/g, '')) || undefined, createdAt: Date.now() }); onDone() }}>
       <label className="stack" style={{ gap: 6 }}><L>Title</L><input className="input" style={inp} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="76ers playoff poster" /></label>
       <div className="row" style={{ gap: 8 }}>
         <label className="stack" style={{ gap: 6, flex: 1 }}><L>For</L><select className="input" style={inp} value={client} onChange={(e) => setClient(e.target.value)}><option>CLIENT</option><option>PERSONAL</option><option>RANGE KIT</option><option>RANGE</option></select></label>
         <label className="stack" style={{ gap: 6, flex: 1 }}><L>Kind</L><select className="input" style={inp} value={kind} onChange={(e) => setKind(e.target.value)}><option>POSTER</option><option>EDIT</option><option>FILM</option><option>DESIGN</option><option>CONTENT</option></select></label>
       </div>
-      <label className="stack" style={{ gap: 6 }}><L>Due</L><input className="input" style={inp} type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
+      <div className="row" style={{ gap: 8 }}>
+        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Due</L><input className="input" style={inp} type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
+        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Fee · KES</L><input className="input" style={inp} inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="Paid to the kit fund" /></label>
+      </div>
       <div className="row" style={{ gap: 8 }}><button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn ochre" style={{ flex: 2 }}>Add job</button></div>
     </form>
   )
@@ -147,6 +186,7 @@ function Presets({ kinds }: { kinds: string[] }) {
   const [copied, setCopied] = useState<number>()
   const [adding, setAdding] = useState(false)
   const [t, setT] = useState(''); const [b, setB] = useState('')
+  const [k, setK] = useState<'CST' | 'PROMPT'>('CST')
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,320px),1fr))', gap: 'var(--gap)' }}>
       {items?.map((p) => (
@@ -161,12 +201,13 @@ function Presets({ kinds }: { kinds: string[] }) {
         </Tilt>
       ))}
       {adding ? (
-        <form className="card cut stack" style={{ gap: 10 }} onSubmit={(e) => { e.preventDefault(); if (!t.trim()) return; db.presets.add({ kind: kinds[0] as 'CST', title: t.trim(), body: b, source: kinds[0] === 'PROMPT' ? 'PROMPT' : 'PRESET' }); setT(''); setB(''); setAdding(false) }}>
+        <form className="card cut stack" style={{ gap: 10 }} onSubmit={(e) => { e.preventDefault(); if (!t.trim()) return; db.presets.add({ kind: k, title: t.trim(), body: b, source: k === 'PROMPT' ? 'PROMPT' : 'PRESET' }); setT(''); setB(''); setAdding(false) }}>
+          <div className="chips">{(['CST', 'PROMPT'] as const).map((x) => <button type="button" key={x} className={`chip${k === x ? ' on' : ''}`} onClick={() => setK(x)}>{x === 'CST' ? 'PRESET' : 'PROMPT'}</button>)}</div>
           <input className="input" aria-label="Title" placeholder="Title" value={t} onChange={(e) => setT(e.target.value)} />
-          <textarea className="input" aria-label="Body" rows={5} placeholder={kinds[0] === 'PROMPT' ? 'Prompt text' : 'Settings, node notes'} value={b} onChange={(e) => setB(e.target.value)} style={{ fontFamily: 'var(--mono)', fontSize: 14 }} />
+          <textarea className="input" aria-label="Body" rows={5} placeholder={k === 'PROMPT' ? 'Prompt text' : 'Settings, node notes'} value={b} onChange={(e) => setB(e.target.value)} style={{ fontFamily: 'var(--mono)', fontSize: 14 }} />
           <button className="btn ochre">Save</button>
         </form>
-      ) : <button className="btn" style={{ minHeight: 120, borderStyle: 'dashed' }} onClick={() => setAdding(true)}><Icon name="plus" size={16} />Add {kinds[0] === 'PROMPT' ? 'prompt' : 'preset'}</button>}
+      ) : <button className="btn" style={{ minHeight: 120, borderStyle: 'dashed' }} onClick={() => setAdding(true)}><Icon name="plus" size={16} />Add a preset or prompt</button>}
     </div>
   )
 }

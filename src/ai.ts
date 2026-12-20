@@ -2,14 +2,15 @@ import { db, getKV, PHASES } from './db'
 import { ymd, kes } from './lib'
 import { eventsOn, eventTime, type CalCache, type FeedCache } from './online'
 import { bodyLifeSnapshot, dueText, lifeDue } from './life'
+import { DEFAULT_PLAN, envelope, getFuliza, getPlan, moneySnapshot } from './money'
 
 async function snapshot() {
   const today = ymd()
-  const [tasks, gates, vt, goals, money, jobs, captures, court, lock, focus] = await Promise.all([
+  const [tasks, gates, vt, moneyFacts, money, jobs, captures, court, lock, focus] = await Promise.all([
     db.tasks.filter((t) => !t.done).toArray(),
     db.gates.orderBy('order').toArray(),
     db.ventureTasks.orderBy('order').toArray(),
-    db.goals.orderBy('order').toArray(),
+    moneySnapshot(),
     db.money.orderBy('date').reverse().limit(40).toArray(),
     db.jobs.toArray(),
     db.captures.orderBy('createdAt').reverse().limit(15).toArray(),
@@ -18,7 +19,6 @@ async function snapshot() {
     getKV<{ title: string }>('focus', { title: '' }),
   ])
   const [cal, feed] = await Promise.all([getKV<CalCache | null>('calendarCache', null), getKV<FeedCache | null>('feedCache', null)])
-  const saved = (id: string) => money.filter((m) => m.kind === 'saved' && m.goalId === id).reduce((a, b) => a + b.amount, 0)
   const bodyLife = await bodyLifeSnapshot()
   const [ideas, saves] = await Promise.all([db.ideas.filter((i) => i.status !== 'done').toArray(), db.saves.orderBy('createdAt').reverse().limit(60).toArray()])
   return {
@@ -32,8 +32,8 @@ async function snapshot() {
       gates: gates.map((g) => `${g.label}: ${g.value}/${g.target}`),
       next90Days: vt.map((t) => `${t.done ? '[x]' : '[ ]'} ${t.title}`),
     },
-    goals: goals.map((g) => `${g.name}: saved KES ${kes(saved(g.id))}${g.target ? ` of ${kes(g.target)}` : ''}`),
-    recentMoney: money.map((m) => `${m.date} ${m.kind} KES ${kes(m.amount)} ${m.note}`),
+    money: moneyFacts,
+    recentMoney: money.map((m) => `${m.date} ${m.kind === 'saved' ? (m.amount < 0 ? 'out of pot' : 'into pot') : m.kind} KES ${kes(Math.abs(m.amount))}${m.category ? ` [${m.category}${m.big ? ', big one-off' : ''}]` : ''}${m.source ? ` [${m.source}]` : ''} ${m.note}`),
     jobs: jobs.map((j) => `${j.code} ${j.title} (${j.client}) stage ${['brief', 'refs', 'draft', 'revisions', 'delivered'][j.stage]} due ${j.due || 'none'}`),
     recentCaptures: captures.map((c) => `${c.type}: ${c.text || '(voice note)'}${c.filed ? '' : ' [unsorted]'}`),
     courtLast14Days: court.map((c) => `${c.date} ${c.status}`),
@@ -224,6 +224,13 @@ export async function localBriefing(): Promise<string> {
   const life = await lifeDue(today)
   const bill = life.bills.find((b) => b.due <= ymd(new Date(Date.now() + 2 * 86400000)))
   if (bill) parts.push(`${bill.name} (KES ${kes(bill.amount)}) is due ${bill.due < today ? 'and late' : dueText(bill.due, today).toLowerCase()}.`)
+  const plan = await getPlan()
+  if (plan) {
+    const env = envelope(await db.money.where('date').aboveOrEqual(ymd(new Date(Date.now() - 8 * 86400000))).toArray(), plan.dailyCap ?? DEFAULT_PLAN.dailyCap, today)
+    parts.push(env.safe >= 0 ? `KES ${kes(env.safe)} safe to spend today, ${kes(Math.max(0, env.left))} left this week.` : `Over today's money by KES ${kes(-env.safe)}: keep tomorrow light.`)
+  }
+  const fz = await getFuliza()
+  if (fz.owed) parts.push(`Fuliza: KES ${kes(fz.owed)} owed. Clear it first.`)
   if (life.checkins.length) parts.push(`Check in with ${life.checkins[0].name}.`)
   if (unsorted) parts.push(`${unsorted} capture${unsorted > 1 ? 's' : ''} waiting to be sorted.`)
   return parts.join(' ') || 'A clear day. Pick one thing and start.'

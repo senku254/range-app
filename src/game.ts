@@ -187,8 +187,8 @@ export async function gameState(now = new Date()): Promise<Game> {
     if (capped(d, 'cap', XP.captureCap)) earn(d, XP.capture, `Capture · ${c.type.toLowerCase()}`, c.createdAt)
   }
   for (const m of money) {
-    if (m.kind === 'saved') { F(m.date).saves++; earn(m.date, XP.saved, 'Saved toward a goal', m.createdAt) }
-    else if (capped(m.date, 'money', XP.moneyLogCap)) earn(m.date, XP.moneyLog, `Logged money ${m.kind}`, m.createdAt)
+    if (m.kind === 'saved' && m.amount > 0) { F(m.date).saves++; earn(m.date, XP.saved, 'Saved toward a goal', m.createdAt) }
+    else if (m.kind !== 'saved' && capped(m.date, 'money', XP.moneyLogCap)) earn(m.date, XP.moneyLog, `Logged money ${m.kind}`, m.createdAt)
   }
   for (const e of errands) if (e.done && e.doneAt) { const d = dayOf(e.doneAt); F(d).errands++; earn(d, XP.errand, `Errand · ${e.title}`, e.doneAt) }
   for (const p of people) {
@@ -295,7 +295,7 @@ export async function gameState(now = new Date()): Promise<Game> {
     b('shots25', 'Shot caller', 'Get 25 shots off your lists', shotsGot, 25),
     b('wrap', 'Delivered', 'Wrap an idea board', wraps, 1),
     b('library', 'Student of the game', 'Try 10 skills from your library', saves.reduce((a, x) => a + x.tried.length, 0), 10),
-    b('save10', 'Kit builder', 'Save toward a goal 10 times', money.filter((m) => m.kind === 'saved').length, 10),
+    b('save10', 'Kit builder', 'Save toward a goal 10 times', money.filter((m) => m.kind === 'saved' && m.amount > 0).length, 10),
     b('lv10', 'Grip', 'Reach level 10', lv.level, 10),
     b('lv25', 'Camera op', 'Reach level 25', lv.level, 25),
   ]

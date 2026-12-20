@@ -3,6 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV, setKV, KIT_PATH } from '../db'
 import { addDays, kes, monthName, ymd } from '../lib'
 import { askRange, aiErrorText } from '../ai'
+import { DEFAULT_PLAN, getPlan, isEveryday } from '../money'
+import { parseYmd } from '../life'
 import { Icon, Seg } from '../ui/bits'
 import { PageHero, PageTabs, Section, Stat } from '../ui/layout'
 
@@ -59,6 +61,8 @@ async function stats(from: string, to: string, startMs: number, endMs: number) {
     db.ventureTasks.toArray(),
   ])
   const sum = (k: string) => money.filter((m) => m.kind === k).reduce((a, b) => a + b.amount, 0)
+  const cap = (await getPlan())?.dailyCap ?? DEFAULT_PLAN.dailyCap
+  const days = Math.round((parseYmd(to).getTime() - parseYmd(from).getTime()) / 86400000) + 1
   let weekdays = 0
   for (let d = new Date(startMs); ymd(d) <= to && d.getTime() <= Date.now(); d = addDays(d, 1)) if (d.getDay() % 6 !== 0) weekdays++
   return {
@@ -71,6 +75,7 @@ async function stats(from: string, to: string, startMs: number, endMs: number) {
     captures: caps.length,
     unsorted: caps.filter((c) => !c.filed).length,
     saved: sum('saved'), spent: sum('spent'), earned: sum('earned'),
+    everyday: money.filter(isEveryday).reduce((a, b) => a + b.amount, 0), capTotal: cap * days,
     jobsOpen: jobs.filter((j) => j.stage < 4).length,
     jobsDue: jobs.filter((j) => j.stage < 4 && j.due && inR(j.due)).length,
     gates,
@@ -103,7 +108,7 @@ export default function Review() {
     if (!s) return
     setAiBusy(true); setAi('')
     try {
-      const facts = `Period ${r.label}. Court ${s.courtWent}/${s.weekdays} weekdays. Focus ${s.focusCount} blocks, ${s.focusMin} min. Slate ${s.tasksDone}/${s.tasksTotal} done. Captures ${s.captures} (${s.unsorted} unsorted). Saved KES ${kes(s.saved)}, spent ${kes(s.spent)}, earned ${kes(s.earned)}. Jobs open ${s.jobsOpen}.`
+      const facts = `Period ${r.label}. Court ${s.courtWent}/${s.weekdays} weekdays. Focus ${s.focusCount} blocks, ${s.focusMin} min. Slate ${s.tasksDone}/${s.tasksTotal} done. Captures ${s.captures} (${s.unsorted} unsorted). Moved to pots KES ${kes(s.saved)}, spent ${kes(s.spent)} (everyday ${kes(s.everyday)} against a ${kes(s.capTotal)} cap), earned ${kes(s.earned)}. Jobs open ${s.jobsOpen}.`
       setAi(await askRange(`Write my ${period} review in 4 short lines: what went well, what slipped, one pattern you notice, and one concrete thing for next ${period}. Base it on these period numbers and the records. ${facts}`))
     } catch (e) { setAi(aiErrorText(e)) } finally { setAiBusy(false) }
   }
@@ -132,7 +137,7 @@ export default function Review() {
                 <Stat label="Captures" value={`${s.captures}`} of={s.unsorted ? `${s.unsorted} unsorted` : 'all sorted'} />
                 <Stat label="Saved" value={kes(s.saved)} of={planMonth ? `plan ${kes(planMonth)} KES` : 'KES'} pct={planMonth ? s.saved / planMonth : undefined} hi />
                 <Stat label="Earned" value={kes(s.earned)} of="KES" />
-                <Stat label="Spent" value={kes(s.spent)} of="KES" />
+                <Stat label="Everyday spending" value={kes(s.everyday)} of={`of a ${kes(s.capTotal)} cap · ${kes(s.spent)} spent in all`} pct={s.everyday / s.capTotal} />
                 <Stat label="Jobs" value={`${s.jobsOpen}`} of={s.jobsDue ? `open · ${s.jobsDue} due` : 'open'} />
               </div>
             )}

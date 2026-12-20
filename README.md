@@ -6,19 +6,26 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
 - **Wake**: the morning screen. Opens on its own on the first launch between wake time and 9 am until court is logged.
 - **Ventures**: the RANGE Kit plan (phases, gates, Next 90 days). Clancy is parked.
 - **Ideas**: every idea gets a board with a moodboard (paste Instagram, Pinterest, YouTube, TikTok or image links and they play right on the board), a shot list (add by hand, paste a list, or let AI draft one) and a brief. **Spotlight** a board and it sits at the top of Today.
-- **Rewards**: XP for everything you log, levels with crew ranks, a daily streak with rest passes, a daily call sheet with bonus calls, and badges.
-- **Money**: kit fund vs the 2027 plan, spent, earned and saved logs, goals, and the studio board.
-- **Studio**: the jobs board (Brief → Refs → Draft → Revisions → Delivered), the **skill library**, notebook, presets, and prompts.
+- **Rewards**: XP for everything you log, levels with crew ranks, a daily streak with rest passes, a daily call sheet with bonus calls, and badges. Off by default (Settings → Rewards turns the XP pops and the level card back on).
+- **Money**: built on a daily cap (KES 750) inside a weekly envelope. **Safe to spend today** is the hero number, on Money and on Today. One-tap spends for your usual (matatu, Uber boda, work lunch), categories, and a **Big one-off** switch that keeps appliances and the like outside the cap. Tabs:
+  - **Week**: your usual, the week day by day against the cap, where it went, habits to watch (what each Uber boda cost over the matatu), Fuliza, recent entries, and from Sunday evening the money check-in that sweeps what's left to the kit fund.
+  - **Pots**: Business (kit fund, damage reserve) and Personal (emergency, big buys, home, laptop), each with a target, a date, a monthly amount and where it's kept (Ziidi). The emergency target follows your bills and cap. A pot with money in it can't be deleted until the money is moved out.
+  - **Plan**: the payday split (salary at the end of the month onto M-Pesa: bills, pots, family, the everyday envelope, and where the rest goes), bills (moved here from Life; a loan drops off after its last month; a bill can log itself when you tap Paid, or leave that to its M-Pesa text), Fuliza, your numbers, and your one-tap spends.
+  - **Wishlist**: things to buy with prices, a 72-hour cooling-off before Bought lights up, and when each is affordable from its pot.
+  - **Month**: money in, spent, into pots, the share kept, spending by category, money in by source, and the 2027 kit fund plan.
+  - **M-Pesa texts**: long-press the text in Messages → Share → RANGE (or paste several in Money → M-Pesa text). RANGE reads the amount, payee, fee, balance and code, guesses the category from the payee (and remembers your corrections), keeps fees as their own line, updates Fuliza (an older text can't bring back a debt you've cleared), and never logs the same code twice, even when one text is pasted twice.
+  - **Income routing**: design-gig money goes 100% to the kit fund; RANGE Kit commission puts 10% in the damage reserve and the rest in the kit fund. A job marked Paid in Studio does the same.
+- **Studio**: the jobs board (Brief → Refs → Draft → Revisions → Delivered), the **skill library**, notebook, and kit notes (Resolve presets, camera notes and prompts in one tab). Jobs carry a fee; **Paid** logs it as gig income.
 - **Skill library** (Studio › Skills): tutorials and references you save from Instagram, TikTok, Pinterest or YouTube, tagged by skill (Resolve and colour, editing, cinematography, filmmaking, videography, Photoshop and design, photography, basketball). RANGE suggests them back when they fit: on a board's **Shoot prep** / **Edit prep** tab (with an AI prep sheet: brief, what to practise from your saves, shots to add), on Today (**Practise today**), on Studio jobs, and as drills when you log ball skills in Body.
   - **Transcripts**: on any saved card, **Listen while it plays** records the embedded video as it plays (the laptop shares the tab's sound; the phone listens through the microphone, so play it out loud), or **Upload the video** file (sound plus a dozen stills from across the clip). Gemini writes the transcript, the steps it teaches and a tip, and those feed the suggestions, prep sheets and Ask RANGE. Uploaded files stay on the device (not synced or backed up); **Free … MB** removes the file and keeps the transcript. Sound is read up to 5 minutes.
-- **Capture**: text or voice from anywhere. Use the + button, or press `N` on the laptop. Links can go straight to the skill library or a spotlit board.
+- **Capture**: text or voice from anywhere. Use the + button, or press `N` on the laptop. Links can go straight to the skill library or a spotlit board. A line with an amount ("450 lunch", "spent 1,200 at Java") becomes a spend in Money; a pasted M-Pesa text opens the M-Pesa check so you can confirm it.
 - **Share to RANGE** (Android): once installed, RANGE shows up in the share sheet of Instagram, TikTok, Pinterest and YouTube. Pick the skill library, a board's moodboard, or a new board. If it doesn't show up after an update, remove RANGE from the home screen and install it again.
 - **Ask RANGE**: Gemini answers from your own records only. A rule-based briefing still works offline.
 - **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
 - **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics, plus up to 8 of your own (any words: a team, a camera, a director), read from Google News.
 - **Review**: week, month and quarter, following the RANGE Kit review cadence.
 - **Body**: weekly sessions (court counts by itself), training log, habits and sleep.
-- **Life**: bills and renewals, fixed costs, errands and check-ins with people.
+- **Life**: errands and check-ins with people. Bills moved to Money → Plan.
 
 All data lives on the device in IndexedDB and works offline. With sync on, a copy goes to your own Supabase project so the phone and laptop stay in step. Voice recordings and the Gemini key never leave the device. Back up from **Settings → Your data → Export backup**.
 
@@ -72,7 +79,7 @@ After that, changes sync on open, every minute while the app is open, and a few 
 
 **Body** counts court from Today automatically and logs everything else: gym, runs, ball skills, pickup games and mobility, with minutes and effort. It also tracks daily habits (a 14-day strip, gaps are just gaps) and hours of sleep. Set the weekly session target on the This week card.
 
-**Life** keeps bills and renewals (monthly, yearly or once). Marking one paid moves it to the next due date and, if you chose, logs it in Money as spent. Fixed costs shows what three months of bills come to, a ready emergency-fund target. Errands can be sent to today's slate. Check-ins remind you when it's been a while since you reached someone.
+**Life** links to your bills, which now live in Money → Plan: marking one paid logs it under Bills (unless its M-Pesa text does that) and moves it to the next due date. Errands can be sent to today's slate. Check-ins remind you when it's been a while since you reached someone.
 
 Both show up on Today (Also today tiles), in the morning briefing, and in Ask RANGE. On the phone they're under the grid icon at the top right.
 
@@ -88,7 +95,7 @@ XP is worked out from what you've logged, not stored, so undoing a log takes its
 
 ## Keys (laptop)
 
-`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ventures, Money, Studio, Ideas, Body, Life, Rewards, Review) · `Ctrl+Enter` save a capture
+`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ideas, Money, Studio, Ventures, Body, Life, Rewards, Review) · `Ctrl+Enter` save a capture
 
 ## Later
 
