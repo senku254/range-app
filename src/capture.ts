@@ -1,9 +1,9 @@
-import { db, setKV, type CaptureType, type TrainKind } from './db'
+import { db, type CaptureType, type TrainKind } from './db'
 import { findLinks, parseEmbed } from './embed'
 import { createIdea, deleteIdea, ideaFromText } from './ideas'
 import { addDays, kes, ymd } from './lib'
 import { daysBetween, parseYmd } from './life'
-import { getPayeeCats, guessCategory, parseQuick, rememberPayee, type Category } from './money'
+import { forgetPayee, getPayeeCats, guessCategory, parseQuick, rememberPayee, type Category } from './money'
 import { saveLink } from './skills'
 
 /*
@@ -193,8 +193,9 @@ export async function saveEntries(entries: Entry[], voice?: { audio: Blob; secs:
       await keep(e, 'Money')
       const cats = await getPayeeCats(), category = guessCategory(e.text, cats)
       const id = await db.money.add({ kind: 'spent', amount: e.amount, note: e.text, payee: e.text || undefined, category, date: e.date > ymd() ? ymd() : e.date, createdAt: Date.now() })
+      undo.push(() => db.money.delete(id))
       await rememberPayee(e.text, category)
-      undo.push(() => db.money.delete(id), () => setKV('payeeCats', cats))
+      undo.push(() => forgetPayee(e.text, category, cats))
     } else if (e.type === 'TRAINING') {
       await keep(e, 'Training')
       const id = await db.training.add({ date: e.date > ymd() ? ymd() : e.date, kind: e.train, minutes: e.minutes, effort: 3, note: '', createdAt: Date.now() })
@@ -212,7 +213,13 @@ export async function saveEntries(entries: Entry[], voice?: { audio: Blob; secs:
       for (const l of links) {
         const url = parseEmbed(l)?.url, before = await db.saves.filter((s) => s.url === url).first()
         const id = await saveLink(l, note)
-        if (id) undo.push(() => before ? db.saves.update(id, { note: before.note }) : db.saves.delete(id))
+        if (!id) continue
+        const added = (await db.saves.get(id))?.note
+        undo.push(async () => {
+          if (!before) return db.saves.delete(id)
+          // Left alone if you've edited the note since.
+          if ((await db.saves.get(id))?.note === added) await db.saves.update(id, { note: before.note })
+        })
       }
     } else if (e.type === 'NOTE') await keep(e)
   }

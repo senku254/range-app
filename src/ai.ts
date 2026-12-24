@@ -108,17 +108,18 @@ export async function draftShots(title: string, brief: string, refs: string[], e
 /** Skill tags and a one-line takeaway for a saved tutorial or reference. */
 export async function classifySave(title: string, note: string, url: string): Promise<{ skills: string[]; tip: string }> {
   const { SKILLS } = await import('./skills')
-  const out = await askWithoutNames(`A filmmaker and designer saved this link to learn from.
+  const names = await nameShield()
+  const out = await gemini([{ text: names.hide(`A filmmaker and designer saved this link to learn from.
 LINK: ${url}
 PLATFORM TITLE: ${title || '(none)'}
 THEIR NOTE: ${note || '(none)'}
 Skills to choose from (ids): ${SKILLS.map((s) => `${s.id} = ${s.label}`).join('; ')}.
-Return JSON only: {"skills": [1 to 3 ids that fit], "tip": "one short line, under 90 characters, on what to take from it or practise, in plain words; empty if you can't tell"}`)
+Return JSON only: {"skills": [1 to 3 ids that fit], "tip": "one short line, under 90 characters, on what to take from it or practise, in plain words; empty if you can't tell"}`) }])
   const j = JSON.parse(out.replace(/^```(?:json)?|```$/gm, '').trim()) as { skills?: unknown; tip?: unknown }
   const ids = new Set(SKILLS.map((s) => s.id))
   return {
     skills: Array.isArray(j.skills) ? j.skills.filter((x): x is string => typeof x === 'string' && ids.has(x)).slice(0, 3) : [],
-    tip: typeof j.tip === 'string' ? j.tip.slice(0, 120) : '',
+    tip: typeof j.tip === 'string' ? names.show(j.tip).slice(0, 120) : '',
   }
 }
 

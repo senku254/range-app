@@ -292,6 +292,13 @@ export async function rememberPayee(payee: string | undefined, category: Categor
   if (m[norm(payee)] === category) return
   await setKV('payeeCats', { ...m, [norm(payee)]: category })
 }
+/** Takes back what `rememberPayee` learned, unless you've changed that payee again since. */
+export async function forgetPayee(payee: string, learned: Category, before: Record<string, Category>) {
+  const k = norm(payee), m = { ...await getPayeeCats() }
+  if (m[k] !== learned || before[k] === learned) return
+  if (before[k]) m[k] = before[k]; else delete m[k]
+  await setKV('payeeCats', m)
+}
 
 /* ───────────── quick lines: "450 lunch" ───────────── */
 
