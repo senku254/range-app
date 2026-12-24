@@ -1,7 +1,8 @@
 import Dexie, { type Table } from 'dexie'
 
 export type Tag = 'BODY' | 'VENTURE' | 'CLIENT' | 'LIFE' | 'STUDIO' | 'TASK'
-export interface Task { id?: number; title: string; tag: Tag; date: string; done: boolean; doneAt?: number; createdAt: number }
+/** `rolls` counts the days a task was carried over; after three, the morning plan asks if you still want it. */
+export interface Task { id?: number; title: string; tag: Tag; date: string; done: boolean; doneAt?: number; createdAt: number; rolls?: number }
 export type CaptureType = 'IDEA' | 'TASK' | 'SHOT' | 'POSTER' | 'MONEY' | 'NOTE'
 export interface Capture { id?: number; text: string; type: CaptureType; audio?: Blob; durationSec?: number; createdAt: number; filed: boolean; filedTo?: string }
 export interface FocusSession { id?: number; title: string; startedAt: number; minutes: number }
@@ -19,7 +20,7 @@ export interface MoneyEntry { id?: number; kind: MoneyKind; amount: number; note
 export interface Goal { id: string; name: string; target: number | null; note: string; order: number; book?: 'personal' | 'business'; by?: string; monthly?: number; step?: { from: string; monthly: number }; home?: string; rate?: number; auto?: boolean }
 /** A wishlist item. `addedAt` starts the 72-hour cooling-off; buying pays for it out of `potId`. */
 export interface BoardItem { id?: number; name: string; status: 'done' | 'next' | 'later'; order: number; price?: number; potId?: string; addedAt?: number; boughtAt?: number }
-export interface Job { id?: number; code: string; title: string; client: string; kind: string; stage: number; due: string; notes: string; createdAt: number; fee?: number; paidAt?: number }
+export interface Job { id?: number; code: string; title: string; client: string; kind: string; stage: number; due: string; notes: string; createdAt: number; fee?: number; paidAt?: number; doneAt?: number; prevStage?: number }
 export interface Preset { id?: number; title: string; kind: 'CST' | 'PROMPT' | 'CHEAT'; source: string; body: string }
 export interface KV { key: string; value: unknown }
 // Body
@@ -34,9 +35,10 @@ export interface SleepNight { date: string; hours: number }
 export type Cadence = 'monthly' | 'yearly' | 'once'
 /** `ends` = the last payment (a loan); after it the bill drops off. */
 export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number; ends?: string }
-/** `log` keeps every check-in date (for rewards); `last` is the latest, for the due date. */
+/** `log` keeps every check-in date; `last` is the latest, for the due date. */
 export interface Person { id?: number; name: string; every: number; last: string; note: string; log?: string[]; createdAt: number }
-export interface Errand { id?: number; title: string; due: string; done: boolean; doneAt?: number; createdAt: number }
+/** `firstDue` keeps the real due date when an overdue errand is carried to today. */
+export interface Errand { id?: number; title: string; due: string; done: boolean; doneAt?: number; createdAt: number; rolls?: number; firstDue?: string }
 // Idea boards
 export type IdeaKind = 'VIDEO' | 'DESIGN' | 'POSTER' | 'PHOTO' | 'OTHER'
 export type IdeaStatus = 'spark' | 'develop' | 'shoot' | 'edit' | 'done'

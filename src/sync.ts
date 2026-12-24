@@ -81,6 +81,9 @@ async function session(): Promise<Session | null> {
   return data.session
 }
 
+/** The signed-in Supabase client, or null while sync is off or signed out. Used by reminders. */
+export async function cloud() { return client && readConfig()?.linked && await session() ? client : null }
+
 // Voice notes, uploaded videos and stills from them stay on the device that has them.
 const toRow = (r: Record<string, unknown>) => stripDeviceOnly(r)
 

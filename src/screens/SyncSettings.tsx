@@ -82,7 +82,7 @@ export default function SyncSettings() {
   const line = s.state === 'syncing' ? 'Syncing…' : s.state === 'offline' ? "Offline. Changes will sync when you're back online." : s.state === 'error' ? `Sync failed: ${s.message}` : `Synced ${ago(s.lastSync ?? cfg.lastSync)}`
   return (
     <>
-      <div className="between"><span style={{ fontSize: 16 }}>{s.email ?? 'Signed in'}</span><span className="mono" style={{ fontSize: 12, color: s.state === 'error' ? 'var(--red)' : 'var(--fluoro)' }}>● ON</span></div>
+      <div className="between"><span style={{ fontSize: 16 }}>{s.email ?? 'Signed in'}</span><span className="mono" style={{ fontSize: 12, color: s.state === 'error' ? 'var(--red)' : 'var(--bone)' }}>● ON</span></div>
       <p style={muted}>{line}</p>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <button className="btn sm" disabled={s.state === 'syncing'} onClick={() => syncNow()}>Sync now</button>

@@ -71,7 +71,7 @@ export function envelope(entries: MoneyEntry[], dailyCap: number, today = ymd())
 }
 
 /** Amber at 80% of the week, red past it. */
-export const envTone = (pct: number) => pct >= 1 ? 'var(--red)' : pct >= 0.8 ? 'var(--orange)' : 'var(--fluoro)'
+export const envTone = (pct: number) => pct >= 1 ? 'var(--red)' : pct >= 0.8 ? 'var(--orange)' : 'var(--bone)'
 
 /* ───────────── pots ───────────── */
 

@@ -10,6 +10,7 @@ import '@fontsource/jetbrains-mono/700.css'
 import './index.css'
 import App from './App'
 import { db, ensureSeed, repairPots } from './db'
+import { keepReminders } from './reminders'
 import { initSync } from './sync'
 import { AppGuard, BootNote } from './ui/Boot'
 
@@ -24,7 +25,8 @@ const start = () => {
       <AppGuard><App /></AppGuard>
     </StrictMode>,
   )
-  void sync
+  // Once sync is up, make sure this device's reminder address still works.
+  void Promise.resolve(sync).then(keepReminders).catch(() => {})
 }
 // Never a black screen while the database opens: if an older RANGE window is holding it, or it's slow, say so.
 // When it does open, the app replaces the note.

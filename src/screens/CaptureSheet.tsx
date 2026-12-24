@@ -1,51 +1,51 @@
-import { useEffect, useRef, useState } from 'react'
-import { db, type CaptureType } from '../db'
-import { vibrate, ymd } from '../lib'
-import { Icon } from '../ui/bits'
-import { transcribe, aiErrorText } from '../ai'
-import { createIdea, ideaFromText } from '../ideas'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { aiErrorText, transcribe } from '../ai'
+import { ENTRY_LABEL, entryNote, entryTitle, readCapture, readEntry, retype, saveEntries, TRAIN_LABEL, type Entry, type EntryType } from '../capture'
+import { db, type TrainKind } from '../db'
 import { findLinks } from '../embed'
-import { saveLink } from '../skills'
-import { getPayeeCats, guessCategory, isMpesa, parseMpesa, parseQuick, rememberPayee } from '../money'
+import { vibrate, ymd } from '../lib'
+import { getPayeeCats, isMpesa } from '../money'
+import { Check, Icon } from '../ui/bits'
+import { Sheet } from '../ui/sheet'
+import { toast } from '../ui/toast'
 import { openMoneyLog } from './MoneyLog'
 
-const TYPES: CaptureType[] = ['IDEA', 'TASK', 'SHOT', 'POSTER', 'MONEY', 'NOTE']
-const RULES: [RegExp, CaptureType, string][] = [
-  [/instagram\.com|pinterest\.|pin\.it\/|moodboard|mood board/i, 'IDEA', 'Ideas › a new board'],
-  [/poster|76ers|sixers|nba|grunge|cutout|bosslogic/i, 'POSTER', 'Studio › Notebook › Posters'],
-  [/shot|frame|lens|light|grade|footage|b-?roll|dolly|shoot/i, 'SHOT', 'Studio › Notebook › Shots'],
-  [/\b(kes|ksh|bob|spent|paid|bought|m-?pesa|payout|fuliza|lunch|fare|uber|boda|matatu|airtime|snacks?)\b|\b[A-Z0-9]{10}\s+confirmed/i, 'MONEY', 'Money'],
-  [/call|email|send|buy|book|register|finish|fix|todo|remind/i, 'TASK', "Today's slate"],
-  [/idea|what if|maybe|business|brand|range kit|clancy|concept|postcard|reel/i, 'IDEA', 'Ideas › inbox'],
-]
-// Money needs an amount too: "lunch with Sam" is not a spend.
-const guess = (t: string) => RULES.find(([r, type]) => r.test(t) && (type !== 'MONEY' || /\d/.test(t)))
+/** A note from the inbox to sort: saving it replaces the note. */
+export interface SortInit { id: number; text: string }
 
-export default function CaptureSheet({ onClose }: { onClose: () => void }) {
-  const [text, setText] = useState('')
-  const [type, setType] = useState<CaptureType>('IDEA')
-  const [touched, setTouched] = useState(false)
+const ICON: Record<EntryType, string> = { TASK: 'today', MONEY: 'money', INCOME: 'money', TRAINING: 'you', IDEA: 'idea', SAVE: 'book', NOTE: 'book' }
+const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten']
+const word = (n: number) => COUNT[n] ?? String(n)
+/** What still has to be filled in before an entry can be saved. */
+const gap = (e: Entry) => (e.type === 'MONEY' || e.type === 'INCOME') && !(e.amount > 0) ? 'Add an amount' : e.type === 'TRAINING' && !(e.minutes > 0) ? 'Add the minutes' : e.type !== 'MONEY' && e.type !== 'INCOME' && e.type !== 'TRAINING' && !e.text.trim() ? 'Add a few words' : ''
+
+/**
+ * Capture: type or say it. One clear thing saves straight away with an Undo; several things,
+ * or one RANGE isn't sure about, get a quick check first.
+ */
+export default function CaptureSheet({ onClose, sort }: { onClose: () => void; sort?: SortInit }) {
+  const [text, setText] = useState(sort?.text ?? '')
+  const [entries, setEntries] = useState<Entry[] | null>(() => sort ? readCapture(sort.text) : null)
+  const [open, setOpen] = useState<number | null>(entries?.length === 1 ? entries[0].id : null)
+  const [spot, setSpot] = useState(false)
   const [rec, setRec] = useState<MediaRecorder | null>(null)
   const [audio, setAudio] = useState<Blob>()
   const [secs, setSecs] = useState(0)
-  const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const [heard, setHeard] = useState(false)
-  const [spot, setSpot] = useState(false)
-  const links = findLinks(text)
-  const learnish = /tutorial|tips?\b|how to|drill|resolve|photoshop|lightroom|premiere|settings|lesson|trick/i.test(text)
-  const [lib, setLib] = useState<boolean | null>(null)
-  const toLibrary = links.length > 0 && !(type === 'IDEA' && spot) && (lib ?? learnish)
+  const [err, setErr] = useState('')
+  const cats = useLiveQuery(() => getPayeeCats(), [])
   const chunks = useRef<Blob[]>([])
   const started = useRef(0)
   const pending = useRef<Promise<string> | null>(null)
-  const g = guess(text)
-  useEffect(() => { if (!touched && g) setType(g[1]) }, [g, touched])
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    addEventListener('keydown', k); return () => removeEventListener('keydown', k)
-  }, [onClose])
-  useEffect(() => { if (!rec) return; const t = setInterval(() => setSecs(Math.round((Date.now() - started.current) / 1000)), 250); return () => clearInterval(t) }, [rec])
+  const saving = useRef(false)
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  useEffect(() => { if (!rec) return; const t = setInterval(() => setSecs(Math.round((Date.now() - started.current) / 1000)), 250); return () => { clearInterval(t); if (rec.state !== 'inactive') rec.stop() } }, [rec])
+
+  const mpesa = isMpesa(text)
+  const read = useMemo(() => mpesa ? [] : readCapture(text), [text, mpesa])
+  const lone = read.length === 1 ? read[0] : undefined
 
   const toggleRec = async () => {
     setErr('')
@@ -55,11 +55,10 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
       const mr = new MediaRecorder(stream)
       chunks.current = []
       mr.ondataavailable = (e) => chunks.current.push(e.data)
-      mr.onstop = () => { const b = new Blob(chunks.current, { type: mr.mimeType }); setAudio(b); stream.getTracks().forEach((t) => t.stop()); setRec(null); vibrate(20); autoTranscribe(b) }
+      mr.onstop = () => { stream.getTracks().forEach((t) => t.stop()); if (!live.current) return; const b = new Blob(chunks.current, { type: mr.mimeType }); setAudio(b); setRec(null); vibrate(20); autoTranscribe(b) }
       started.current = Date.now(); setSecs(0); mr.start(); setRec(mr); vibrate(30)
-    } catch { setErr("Couldn't use the microphone. Allow it in your browser's site settings.") }
+    } catch { setErr('RANGE can’t use the microphone. Allow it in your browser’s site settings.') }
   }
-
   // Fills the text box from the voice note when a Gemini key is set and the phone is online.
   const autoTranscribe = async (b: Blob) => {
     if (!navigator.onLine) return
@@ -67,90 +66,123 @@ export default function CaptureSheet({ onClose }: { onClose: () => void }) {
     try {
       pending.current = transcribe(b)
       const t = await pending.current
-      if (t) { setText((cur) => (cur.trim() ? `${cur.trim()}\n${t}` : t)); setHeard(true) }
+      if (t) setText((cur) => (cur.trim() ? `${cur.trim()}\n${t}` : t))
     } catch (e) {
       const m = e instanceof Error ? e.message : ''
       if (m !== 'NO_KEY' && m !== 'OFFLINE') setErr(aiErrorText(e))
     } finally { setBusy(false) }
   }
 
-  const save = async () => {
-    if (rec) rec.stop()
-    if (!text.trim() && !audio) return onClose()
-    // M-Pesa texts get the same check as a shared text: pick the pot for savings, skip ones already logged.
-    if (type === 'MONEY' && isMpesa(text)) { onClose(); openMoneyLog({ mode: 'mpesa', text }); return }
-    const isTask = type === 'TASK'
-    // Money with an amount becomes a real spend; without one it waits in the Notebook.
-    const spend = type === 'MONEY' ? parseQuick(text) : null
-    const isMoney = !!spend
-    const id = await db.captures.add({ text: text.trim(), type, audio, durationSec: audio ? secs : undefined, createdAt: Date.now(), filed: isTask || isMoney, filedTo: isTask ? 'Slate' : isMoney ? 'Money' : undefined })
-    if (spend) {
-      const category = guessCategory(spend.note, await getPayeeCats())
-      await db.money.add({ kind: 'spent', amount: spend.amount, note: spend.note, payee: spend.note || undefined, category, date: ymd(), createdAt: Date.now() })
-      await rememberPayee(spend.note, category)
-    }
-    // Saved before the transcript came back: let it land on the capture when it arrives.
-    if (audio && busy && pending.current) pending.current.then(async (t) => {
-      if (!t) return
-      const full = text.trim() ? `${text.trim()}\n${t}` : t
-      await db.captures.update(id, { text: full })
-      // A board made from the voice note gets the spoken words too, unless you've renamed it since.
-      const board = boardId ? await db.ideas.get(boardId) : undefined
-      if (board && board.title === 'Voice idea') { const { title, brief } = ideaFromText(full); await db.ideas.update(boardId!, { title, brief: board.brief || brief }) }
+  const commit = async (list: Entry[]) => {
+    if (saving.current) return
+    saving.current = true
+    // Money in needs to know where it came from, so the money sheet opens for it. A second one waits in the inbox.
+    const income = list.find((e) => e.type === 'INCOME')
+    const rest = list.filter((e) => e !== income).map((e): Entry => e.type === 'INCOME' ? { ...e, type: 'NOTE', text: e.raw } : e)
+    const old = sort ? await db.captures.get(sort.id) : undefined
+    const blob = audio ?? old?.audio
+    const saved = await saveEntries(rest, blob ? { audio: blob, secs: audio ? secs : old?.durationSec ?? 0 } : undefined)
+    if (sort && rest.length) await db.captures.delete(sort.id)
+    // Saved before the words came back: they land on the note when they arrive.
+    if (audio && busy && pending.current && saved.captureIds.length) pending.current.then(async (t) => {
+      const c = t ? await db.captures.get(saved.captureIds[0]) : undefined
+      if (c) await db.captures.update(c.id!, { text: c.text ? `${c.text}\n${t}` : t })
     }).catch(() => {})
-    if (toLibrary) { const note = links.reduce((t, l) => t.replace(l, ''), text).trim(); for (const l of links) await saveLink(l, note) }
-    const boardId = type === 'IDEA' && spot ? await createIdea({ ...ideaFromText(text.trim() || 'Voice idea'), spotlight: true, captureId: id }) : undefined
-    if (isTask && text.trim()) await db.tasks.add({ title: text.trim(), tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() })
-    vibrate([30, 40, 30]); onClose()
+    vibrate([30, 40, 30])
+    onClose()
+    if (rest.length) {
+      const e = rest[0]
+      const undo = async () => { await saved.undo(); if (old) await db.captures.put(old) }
+      toast(rest.length > 1 ? `${word(rest.length)} things saved` : e.type === 'NOTE' ? 'Saved to the inbox' : e.type === 'IDEA' ? (e.spotlight ? 'Idea saved, and spotlit on Today' : 'Idea saved') : e.type === 'SAVE' ? 'Saved to the skill library' : e.type === 'TASK' ? `Task saved for ${entryNote(e).replace('Task for ', '')}` : `${entryTitle(e)}. Saved`, undo)
+    }
+    if (income) openMoneyLog({ mode: 'income', amount: income.amount, note: income.text })
   }
 
-  const quick = type === 'MONEY' && !isMpesa(text) ? parseQuick(text) : null
-  const moneyDest = type !== 'MONEY' ? null : isMpesa(text) ? `the M-Pesa check, ${parseMpesa(text).length} text${parseMpesa(text).length === 1 ? '' : 's'} to confirm` : quick ? `Money as a KES ${quick.amount.toLocaleString('en-KE')} spend` : 'the Notebook until it has an amount'
-  const bars = [8, 14, 22, 12, 28, 18, 34, 16, 26, 10, 20, 30, 14, 24, 8, 18, 12, 26, 16, 10, 22, 14]
+  const save = async () => {
+    if (rec) { rec.stop(); return }
+    if (!text.trim()) {
+      if (!audio) return
+      return commit([{ ...readEntry(''), type: 'NOTE', text: '' }])
+    }
+    // M-Pesa texts get the same check as a shared text: pick the pot for savings, skip ones already logged.
+    if (mpesa) { onClose(); openMoneyLog({ mode: 'mpesa', text }); return }
+    if (lone?.sure && !gap(lone)) return commit([{ ...lone, spotlight: lone.type === 'IDEA' && spot }])
+    setEntries(read.map((e) => ({ ...e, spotlight: e.type === 'IDEA' && spot })))
+    if (read.length === 1) setOpen(read[0].id)
+  }
+
+  if (entries) {
+    const n = entries.length
+    const missing = entries.map(gap).find(Boolean)
+    const set = (id: number, e: Entry) => setEntries(entries.map((x) => x.id === id ? e : x))
+    return (
+      <Sheet title={n === 1 ? 'What is this?' : `${word(n)} things. Right?`} onClose={onClose} tall>
+        <p style={{ margin: 0, fontSize: 17, lineHeight: 1.45, color: 'var(--muted)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }} className="panel cap-words">{text.trim()}</p>
+        <div className="items">
+          {entries.map((e) => (
+            <div key={e.id}>
+              <div className="row" style={{ minHeight: 72, gap: 4 }}>
+                <button className="row" aria-expanded={open === e.id} onClick={() => setOpen(open === e.id ? null : e.id)} style={{ flex: 1, minWidth: 0, minHeight: 72, gap: 14, padding: 0, border: 0, background: 'transparent', textAlign: 'left' }}>
+                  <Icon name={ICON[e.type]} size={22} color="var(--ochre)" />
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: 17, fontWeight: 600, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{entryTitle(e) || 'Untitled'}</span>
+                    <span className="small" style={gap(e) ? { color: '#FF9A52' } : undefined}>{gap(e) || entryNote(e, ymd(), cats)}</span>
+                  </span>
+                </button>
+                {n > 1 && <button className="iconbtn" aria-label={`Remove ${entryTitle(e)}`} onClick={() => setEntries(entries.filter((x) => x.id !== e.id))}><Icon name="x" size={18} /></button>}
+              </div>
+              {open === e.id && <Edit e={e} onChange={(x) => set(e.id, x)} />}
+            </div>
+          ))}
+        </div>
+        {n > 1 && <button className="textbtn" style={{ alignSelf: 'flex-start' }} onClick={() => { const one = { ...readEntry(text), text: text.trim(), type: 'NOTE' as const, sure: false }; setEntries([one]); setOpen(one.id) }}>Keep it as one thing</button>}
+        <div className="row" style={{ gap: 12, marginTop: 'auto', position: 'sticky', bottom: 0, background: '#121214', paddingTop: 8 }}>
+          {!sort && <button className="btn lg" style={{ flex: '0 0 auto', padding: '0 16px', fontSize: 15 }} onClick={() => { setEntries(null); setOpen(null) }}>Edit words</button>}
+          <button className="btn primary lg cut stamp" style={{ flex: '1 1 0', minWidth: 0, padding: '0 10px', fontSize: 16 }} disabled={!!missing} onClick={() => commit(entries)}>{n === 1 ? 'Save it' : n === 2 ? 'Save both' : `Save all ${word(n).toLowerCase()}`}</button>
+        </div>
+      </Sheet>
+    )
+  }
+
+  const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
+  const hint = mpesa ? 'An M-Pesa text. Save opens the check for it.'
+    : read.length > 1 ? `${word(read.length)} things. You’ll check them next.`
+    : lone?.sure ? `${lone.type === 'MONEY' ? `KES ${lone.amount.toLocaleString('en-KE')}. ` : ''}${entryNote(lone, ymd(), cats)}` : lone ? 'Save, then say what it is.' : ''
   return (
-    <div className="sheet-back" onClick={onClose}>
-      <div className="sheet rise" role="dialog" aria-modal="true" aria-label="Capture" onClick={(e) => e.stopPropagation()}>
-        <div style={{ width: 40, height: 4, background: '#3A3D42', margin: '0 auto' }} />
-        <div className="between"><div className="shout" style={{ fontSize: 26 }}>Dump it.</div><button onClick={onClose} className="textbtn quiet">Close</button></div>
-        <label className="stack" style={{ gap: 8 }}><span className="label">What's on your mind</span>
-          <textarea autoFocus rows={4} className="input" style={{ resize: 'none', lineHeight: 1.45, fontSize: 16 }} value={text} onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save() }} placeholder="Poster idea, a shot, a task, money in or out…" />
-        </label>
-        <div className="row" style={{ flexWrap: 'wrap', gap: 8 }} role="radiogroup" aria-label="Type">
-          {TYPES.map((t) => <button key={t} role="radio" aria-checked={type === t} className={`chip${type === t ? ' on' : ''}`} onClick={() => { setType(t); setTouched(true) }}>{t}</button>)}
-        </div>
-        {g && <div className="row" style={{ border: '1px solid var(--line)', padding: '12px 14px', alignItems: 'flex-start' }}>
-          <Icon name="spark" size={16} color="var(--ochre)" sw={2} />
-          <div style={{ flex: 1, fontSize: 15, lineHeight: 1.5, color: 'var(--muted)' }}>Looks like {g[1] === 'IDEA' ? 'an' : 'a'} <span style={{ color: 'var(--sand)' }}>{g[1].toLowerCase()}</span>. It'll go to <span style={{ color: 'var(--sand)' }}>{moneyDest ?? (type === g[1] ? g[2] : RULES.find((r) => r[1] === type)?.[2] ?? 'Notebook')}</span>.
-            <div className="meta" style={{ marginTop: 6, fontSize: 11.5 }}>Based on your words · tap a type to change</div></div>
-        </div>}
-        <div className="row" style={{ height: 64, border: '1px solid var(--line)', padding: '0 10px 0 14px' }}>
-          {rec && <span className="rec" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', display: 'block' }} />}
-          <div className="row" style={{ flex: 1, gap: 3 }} aria-hidden="true">{bars.map((h, i) => <span key={i} style={{ width: 3, height: rec ? h : audio ? h * .6 : h * .4, background: rec ? 'var(--red)' : audio ? 'var(--ochre)' : '#3A3D42', display: 'block', transition: 'height .2s' }} />)}</div>
-          <span className="mono" style={{ fontSize: 12.5, color: 'var(--muted)' }}>{rec ? `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` : busy ? 'TRANSCRIBING…' : audio ? `VOICE · ${secs}s${heard ? ' · TEXT ADDED' : ''}` : 'VOICE'}</span>
-          <button onClick={toggleRec} aria-label={rec ? 'Stop recording' : 'Record a voice note'} style={{ width: 44, height: 44, border: 0, borderRadius: '50%', background: rec ? 'var(--red)' : '#2A2C30', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={rec ? 'stop' : 'mic'} size={18} sw={2.2} /></button>
-        </div>
-        {type === 'IDEA' && (
-          <button type="button" onClick={() => setSpot(!spot)} aria-pressed={spot} className="row" style={{ gap: 14, padding: '12px 14px', border: `1.5px solid ${spot ? 'var(--fluoro)' : 'var(--line)'}`, background: spot ? 'rgba(228,255,26,.08)' : 'transparent', textAlign: 'left' }}>
-            <span className={`check${spot ? ' on' : ''}`}>{spot && <Icon name="check" size={14} color="#0B0B0C" sw={3} />}</span>
-            <span className="stack" style={{ gap: 2 }}>
-              <span style={{ fontSize: 16, fontWeight: 650, color: spot ? 'var(--fluoro)' : 'var(--bone)' }}>Spotlight on Today</span>
-              <span className="small">Opens an idea board for it, pinned to the top of Today. Links you paste go on its moodboard.</span>
-            </span>
-          </button>
-        )}
-        {links.length > 0 && !(type === 'IDEA' && spot) && (
-          <button type="button" onClick={() => setLib(!toLibrary)} aria-pressed={toLibrary} className="row" style={{ gap: 14, padding: '12px 14px', border: `1.5px solid ${toLibrary ? 'var(--ochre)' : 'var(--line)'}`, background: toLibrary ? 'rgba(221,190,148,.08)' : 'transparent', textAlign: 'left' }}>
-            <span className={`check${toLibrary ? ' on' : ''}`} style={toLibrary ? { background: 'var(--ochre)', borderColor: 'var(--ochre)' } : undefined}>{toLibrary && <Icon name="check" size={14} color="#0B0B0C" sw={3} />}</span>
-            <span className="stack" style={{ gap: 2 }}>
-              <span style={{ fontSize: 16, fontWeight: 650, color: toLibrary ? 'var(--ochre)' : 'var(--bone)' }}>Save the link to the skill library</span>
-              <span className="small">A tutorial or tip? RANGE tags the skill and suggests it before shoots, edits and court.</span>
-            </span>
-          </button>
-        )}
-        {err && <div style={{ color: 'var(--orange)', fontSize: 15 }}>{err}</div>}
-        <button onClick={save} className="btn primary cut stamp" style={{ height: 56, fontSize: 16 }}>File it</button>
+    <Sheet title="Capture" onClose={onClose}>
+      <textarea autoFocus rows={4} className="input" aria-label="What’s on your mind" style={{ resize: 'none', lineHeight: 1.45, fontSize: 17 }} value={text} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save() }} placeholder="450 lunch, gym 45 minutes, call the gear owner tomorrow" />
+      <div className="between" style={{ marginTop: -6 }}>
+        <span className="small" aria-live="polite" style={{ minHeight: 20, color: 'var(--muted)' }}>{rec ? `Listening, ${clock}` : busy ? 'Writing down what you said…' : hint || (audio ? `Voice note, ${clock}` : 'Type it or say it. A spend, a task, training, an idea.')}</span>
+        <button onClick={toggleRec} aria-label={rec ? 'Stop recording' : 'Record a voice note'} aria-pressed={!!rec} className="btn fill" style={{ width: 56, height: 48, padding: 0, flexShrink: 0, background: rec ? 'var(--red)' : undefined }}><Icon name={rec ? 'stop' : 'mic'} size={20} sw={2} /></button>
       </div>
+      {lone?.type === 'IDEA' && (
+        <button type="button" onClick={() => setSpot(!spot)} aria-pressed={spot} className="item panel" style={{ padding: '10px 14px' }}>
+          <Check on={spot} /><span className="t">Spotlight it on Today<span className="small" style={{ display: 'block' }}>Opens a board for it{findLinks(text).length ? ' with your links on it' : ''}.</span></span>
+        </button>
+      )}
+      {err && <div role="alert" style={{ color: '#FF9A52', fontSize: 15 }}>{err}</div>}
+      <button onClick={save} className="btn primary lg cut stamp" disabled={!text.trim() && !audio && !rec}>{rec ? 'Stop' : 'Save'}</button>
+    </Sheet>
+  )
+}
+
+const TYPES: EntryType[] = ['TASK', 'MONEY', 'INCOME', 'TRAINING', 'IDEA', 'NOTE']
+function Edit({ e, onChange }: { e: Entry; onChange: (e: Entry) => void }) {
+  const types = findLinks(e.raw).length ? [...TYPES, 'SAVE' as const] : TYPES
+  const money = e.type === 'MONEY' || e.type === 'INCOME'
+  return (
+    <div className="stack" style={{ gap: 12, padding: '4px 0 20px' }}>
+      <div className="chips" role="group" aria-label="What it is">{types.map((t) => <button key={t} aria-pressed={e.type === t} className={`chip${e.type === t ? ' on' : ''}`} onClick={() => onChange({ ...retype(e, t), date: e.date, spotlight: t === 'IDEA' && e.spotlight })}>{ENTRY_LABEL[t]}</button>)}</div>
+      {e.type === 'TRAINING'
+        ? <div className="chips" role="group" aria-label="Kind of training">{(Object.keys(TRAIN_LABEL) as TrainKind[]).map((k) => <button key={k} aria-pressed={e.train === k} className={`chip${e.train === k ? ' on' : ''}`} onClick={() => onChange({ ...e, train: k })}>{TRAIN_LABEL[k]}</button>)}</div>
+        : <label className="field"><span className="label">{e.type === 'MONEY' ? 'What or where' : e.type === 'INCOME' ? 'From' : 'Words'}</span><input className="input" value={e.text} onChange={(x) => onChange({ ...e, text: x.target.value })} /></label>}
+      <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
+        {money && <label className="field" style={{ flex: 1 }}><span className="label">Amount, KES</span><input className="input" inputMode="numeric" value={e.amount || ''} onChange={(x) => onChange({ ...e, amount: Number(x.target.value.replace(/[^\d.]/g, '')) || 0 })} /></label>}
+        {e.type === 'TRAINING' && <label className="field" style={{ flex: 1 }}><span className="label">Minutes</span><input className="input" inputMode="numeric" value={e.minutes || ''} onChange={(x) => onChange({ ...e, minutes: Number(x.target.value.replace(/\D/g, '')) || 0 })} /></label>}
+        {(e.type === 'TASK' || e.type === 'MONEY' || e.type === 'TRAINING') && <label className="field" style={{ flex: 1 }}><span className="label">Day</span><input className="input" type="date" value={e.date} max={e.type === 'TASK' ? undefined : ymd()} onChange={(x) => x.target.value && onChange({ ...e, date: x.target.value })} /></label>}
+      </div>
+      {e.type === 'IDEA' && <button className="item" aria-pressed={e.spotlight} onClick={() => onChange({ ...e, spotlight: !e.spotlight })}><Check on={e.spotlight} /><span className="t">Spotlight it on Today</span></button>}
     </div>
   )
 }

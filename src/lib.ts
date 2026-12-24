@@ -1,11 +1,8 @@
 export const pad = (n: number) => String(n).padStart(2, '0')
 export const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 export const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
-const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-export const shortDate = (d = new Date()) => `${DAYS[d.getDay()]} ${pad(d.getDate())} ${MONTHS[d.getMonth()]}`
-export const longDate = (d = new Date()) => `${['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getDay()]} ${d.getDate()} ${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`
 export const monthName = (d = new Date()) => MONTHS_LONG[d.getMonth()]
 export const monthShort = (i: number) => MONTHS[i]
 export const hhmm = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
@@ -15,7 +12,6 @@ export const minutesUntil = (hm: string, now = new Date()) => {
   const t = new Date(now); t.setHours(h, m, 0, 0)
   return Math.round((t.getTime() - now.getTime()) / 60000)
 }
-export const greeting = (d = new Date()) => d.getHours() < 12 ? 'Good morning.' : d.getHours() < 17 ? 'Good afternoon.' : 'Good evening.'
 export function vibrate(p: number | number[]) { try { navigator.vibrate?.(p) } catch { /* not supported */ } }
 export async function notify(title: string, body: string) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return
@@ -42,8 +38,7 @@ export function buildIcs(wake: string, court: string) {
     `DURATION:PT${mins}M`, 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', `SUMMARY:${summary}`, `DESCRIPTION:${desc}`,
     'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${summary}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT']
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//RANGE//Personal OS//EN', 'CALSCALE:GREGORIAN',
-    ...ev('range-wake', wake, 10, 'RANGE · Wake up. Court soon.', 'Open RANGE for your slate.'),
+    ...ev('range-wake', wake, 10, 'RANGE · Wake up. Court soon.', 'Open RANGE.'),
     ...ev('range-court', court, 120, 'RANGE · Court', 'Basketball practice.'),
-    ...ev('range-brief', '08:30', 5, 'RANGE · Morning briefing', 'Open RANGE: one focus before anything else.'),
     'END:VCALENDAR'].join('\r\n')
 }
