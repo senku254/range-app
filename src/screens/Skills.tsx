@@ -24,8 +24,8 @@ export function SkillLibrary() {
         <Section className="c5" label="Picked for what you're doing" title="Practise today"><PractiseList /></Section>
       </div>
       <div className="chips">
-        <button className={`chip${filter === 'all' ? ' on' : ''}`} onClick={() => setFilter('all')}>ALL · {saves?.length ?? 0}</button>
-        {counts.map(([s, n]) => <button key={s.id} className={`chip${filter === s.id ? ' on' : ''}`} onClick={() => setFilter(s.id)}>{s.label.toUpperCase()} · {n}</button>)}
+        <button className={`chip${filter === 'all' ? ' on' : ''}`} onClick={() => setFilter('all')}>All {saves?.length ?? 0}</button>
+        {counts.map(([s, n]) => <button key={s.id} className={`chip${filter === s.id ? ' on' : ''}`} onClick={() => setFilter(s.id)}>{s.label} {n}</button>)}
         {(saves ?? []).some((s) => !s.skills.length) && <button className={`chip${filter === 'untagged' ? ' on' : ''}`} onClick={() => setFilter('untagged')}>NO SKILL YET</button>}
       </div>
       {list.length ? (
@@ -57,7 +57,7 @@ function AddSave() {
           placeholder={'https://www.instagram.com/reel/…\nSkin tones in Resolve with the HSL qualifier'} />
       </label>
       <div className="field"><span className="label">Skill · optional, RANGE guesses if you skip it</span>
-        <div className="chips">{SKILLS.map((s) => <button type="button" key={s.id} className={`chip${skills.includes(s.id) ? ' on' : ''}`} onClick={() => setSkills(skills.includes(s.id) ? skills.filter((x) => x !== s.id) : [...skills, s.id])}>{s.label.toUpperCase()}</button>)}</div>
+        <div className="chips">{SKILLS.map((s) => <button type="button" key={s.id} className={`chip${skills.includes(s.id) ? ' on' : ''}`} onClick={() => setSkills(skills.includes(s.id) ? skills.filter((x) => x !== s.id) : [...skills, s.id])}>{s.label}</button>)}</div>
       </div>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <button className="btn ochre stamp" style={{ flex: '2 1 200px' }}><Icon name="plus" size={16} />Save the link</button>
@@ -110,7 +110,7 @@ function SaveCard({ s }: { s: Save }) {
             <b style={{ fontSize: 12 }}>{e ? LABEL[e.platform] : 'VIDEO'}{s.author ? ` · ${s.author}` : ''} · {e?.src || media ? 'play here' : 'open'}</b>
           </button>}
       <div style={{ padding: 'var(--card-pad)', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-        <div className="chips" style={{ gap: 6 }}>{s.skills.map((k) => <span key={k} className="sizechip">{(SKILL_LABEL[k] ?? k).toUpperCase()}</span>)}{!s.skills.length && <button className="sizechip" style={{ background: 'transparent', cursor: 'pointer' }} onClick={() => setEdit(true)}>PICK A SKILL</button>}{s.transcript !== undefined && <span className="sizechip" style={{ borderColor: 'var(--ochre)', color: 'var(--ochre)' }}>TRANSCRIBED</span>}</div>
+        <div className="chips" style={{ gap: 6 }}>{s.skills.map((k) => <span key={k} className="sizechip">{SKILL_LABEL[k] ?? k}</span>)}{!s.skills.length && <button className="sizechip" style={{ background: 'transparent', cursor: 'pointer' }} onClick={() => setEdit(true)}>PICK A SKILL</button>}{s.transcript !== undefined && <span className="sizechip" style={{ borderColor: 'var(--ochre)', color: 'var(--ochre)' }}>TRANSCRIBED</span>}</div>
         <div style={{ fontSize: 16, lineHeight: 1.35, fontWeight: 600, color: 'var(--sand2)' }}>{s.title || s.note || e?.label}</div>
         {s.tip && <div className="row" style={{ gap: 8, alignItems: 'flex-start' }}><Icon name="spark" size={14} color="var(--ochre)" /><span className="small" style={{ color: 'var(--ochre)' }}>{s.tip}</span></div>}
         {s.lesson && <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.5, color: 'var(--muted)', borderLeft: '2px solid var(--ochre)', paddingLeft: 12 }}>{s.lesson}</div>}
@@ -120,7 +120,7 @@ function SaveCard({ s }: { s: Save }) {
         {edit ? (
           <div className="stack" style={{ gap: 8 }}>
             <input className="input" autoFocus value={note} onChange={(ev) => setNote(ev.target.value)} aria-label="Your note" placeholder="Why you saved it" />
-            <div className="chips" style={{ gap: 6 }}>{SKILLS.map((k) => <button type="button" key={k.id} className={`chip${s.skills.includes(k.id) ? ' on' : ''}`} style={{ height: 32, padding: '0 10px', fontSize: 11 }} onClick={() => db.saves.update(s.id!, { skills: s.skills.includes(k.id) ? s.skills.filter((x) => x !== k.id) : [...s.skills, k.id], autoSkills: s.autoSkills?.filter((x) => x !== k.id) })}>{k.label.toUpperCase()}</button>)}</div>
+            <div className="chips" style={{ gap: 6 }}>{SKILLS.map((k) => <button type="button" key={k.id} className={`chip${s.skills.includes(k.id) ? ' on' : ''}`} onClick={() => db.saves.update(s.id!, { skills: s.skills.includes(k.id) ? s.skills.filter((x) => x !== k.id) : [...s.skills, k.id], autoSkills: s.autoSkills?.filter((x) => x !== k.id) })}>{k.label.toUpperCase()}</button>)}</div>
             <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setEdit(false); if (note !== s.note) db.saves.update(s.id!, { note: note.trim() }) }}>Done</button>
           </div>
         ) : <button className="textbtn quiet" style={{ alignSelf: 'flex-start', textAlign: 'left' }} onClick={() => setEdit(true)}>{s.note && s.title ? `Note: ${s.note}` : s.note ? 'Edit note or skills' : 'Add a note on why you saved it'}</button>}
@@ -250,17 +250,4 @@ export function useSuggest(ctx: Context | null, limit = 4, exclude?: number) {
 function PractiseList() {
   const items = useLiveQuery(() => practiseToday(3), [])
   return <div className="card"><SuggestList items={items} empty="Save a few tutorials and RANGE picks what fits your spotlit idea, today's calendar, your Studio jobs and court." /></div>
-}
-
-/** Today's card: one or two saved skills that fit what's on today. */
-export function PractiseCard() {
-  const items = useLiveQuery(() => practiseToday(2), [])
-  if (!items?.length) return null
-  return (
-    <Tilt className="card cut" max={4}>
-      <div className="between"><span className="label">Practise today · from your saves</span><a href="#/studio/skills" className="label" style={{ color: 'var(--ochre)' }}>Library</a></div>
-      <div style={{ marginTop: 6 }}><SuggestList items={items} /></div>
-      <div className="small" style={{ marginTop: 8 }}>+15 XP each time you try one.</div>
-    </Tilt>
-  )
 }

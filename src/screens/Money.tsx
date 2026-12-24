@@ -24,14 +24,13 @@ export default function Money({ sub }: { sub?: string }) {
   const plan = useLiveQuery(() => getPlan(), [])
   const cap = plan?.dailyCap ?? DEFAULT_PLAN.dailyCap
   const env = entries ? envelope(entries, cap, today) : null
-  const tone = env ? envTone(env.pct) : 'var(--fluoro)'
+  const tone = env ? envTone(env.pct) : 'var(--bone)'
   const over = !!env && env.safe < 0
 
   return (
     <>
-      <PageHero art="kit" outline="KES" kicker={<>Money · week of {env ? short(env.days[0]) : ''} · {env?.daysLeft ?? 7} day{env?.daysLeft === 1 ? '' : 's'} left</>}
-        title={<>{env ? (over ? `−${kes(-env.safe)}` : kes(env.safe)) : '…'} <em style={{ color: over ? 'var(--red)' : 'var(--fluoro)', fontSize: '.5em' }}>{over ? 'over today' : 'safe to spend today'}</em></>}
-        sub={env ? `KES ${kes(env.spent)} of ${kes(env.weekCap)} spent this week. ${env.left >= 0 ? `${kes(env.left)} left in the envelope.` : `${kes(-env.left)} over the week.`}` : ' '}>
+      <PageHero art="kit" title={env ? `KES ${kes(Math.abs(env.safe))}` : ' '}
+        sub={env ? `${over ? 'Over for today' : 'Safe to spend today'}. KES ${kes(env.spent)} of ${kes(env.weekCap)} spent this week, ${env.daysLeft} day${env.daysLeft === 1 ? '' : 's'} left.` : ' '}>
         <div style={{ maxWidth: 620 }}><Seg pct={(env?.pct ?? 0) * 100} h={12} color={tone} /></div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8, marginTop: 18, maxWidth: 520 }}>
           <button className="btn light" style={{ padding: 0 }} onClick={() => openMoneyLog({ mode: 'spend' })}><Icon name="plus" size={16} color="#0B0B0C" />Spend</button>
@@ -82,8 +81,8 @@ function Setup() {
     <label className="field" style={{ flex: 1, minWidth: 130 }}><span className="label">{label}</span><input className="input" inputMode="numeric" value={v} onChange={(e) => set(e.target.value)} {...extra} /></label>
   )
   return (
-    <form onSubmit={save} className="card cut stack" style={{ gap: 16, maxWidth: 760, marginBottom: 'var(--s5)', borderColor: 'var(--fluoro)' }}>
-      <div><div className="label" style={{ color: 'var(--fluoro)' }}>Set up once · from your 6 December plan</div>
+    <form onSubmit={save} className="card cut stack" style={{ gap: 16, maxWidth: 760, marginBottom: 'var(--s5)', borderColor: 'var(--bone)' }}>
+      <div><div className="label" style={{ color: 'var(--bone)' }}>Set up once · from your 6 December plan</div>
         <h2 className="h-section" style={{ marginTop: 6 }}>Check these, then RANGE does the maths.</h2></div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>{f('Salary · KES', salary, setSalary)}{f('Payday · day of month', payday, setPayday)}{f('Daily cap · KES', cap, setCap)}</div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>{f('Rent · KES', rent, setRent)}{f('Rent due · day', rentDay, setRentDay)}</div>
@@ -112,7 +111,7 @@ function Week({ entries, cap }: { entries: MoneyEntry[]; cap: number }) {
     <div className="grid-12">
       <Section className="c7" label="One tap logs it" title="Your usual">
         <div className="card">
-          <div className="chips">{(presets ?? DEFAULT_PRESETS).map((p) => <button key={p.label} className="chip" onClick={() => tap(p)} style={{ height: 48 }}>{p.label.toUpperCase()}{p.amount ? ` · ${kes(p.amount)}` : ' · …'}</button>)}</div>
+          <div className="chips">{(presets ?? DEFAULT_PRESETS).map((p) => <button key={p.label} className="chip" onClick={() => tap(p)} style={{ height: 48 }}>{p.label}{p.amount ? ` · ${kes(p.amount)}` : ' · …'}</button>)}</div>
           <p className="small" style={{ margin: '12px 0 0' }}>Edit these in Plan. Anything else: Spend, or share the M-Pesa text to RANGE.</p>
         </div>
         {toast}
@@ -127,12 +126,12 @@ function Week({ entries, cap }: { entries: MoneyEntry[]; cap: number }) {
               const isToday = d === today
               return (
                 <div key={d} className="stack" style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                  <span className="mono" style={{ fontSize: 11, color: v > cap ? 'var(--orange)' : 'var(--faint)' }}>{v ? kes(v) : ''}</span>
+                  <span className="mono" style={{ fontSize: 12, color: v > cap ? 'var(--orange)' : 'var(--faint)' }}>{v ? kes(v) : ''}</span>
                   <div style={{ width: '100%', height: 120, position: 'relative', display: 'flex', alignItems: 'flex-end' }}>
                     <div style={{ position: 'absolute', left: 0, right: 0, bottom: 120 / 1.6, borderTop: '1px dashed #4A4D53' }} />
-                    <div style={{ width: '100%', height: Math.max(v ? 3 : 0, h), background: v > cap ? 'var(--orange)' : isToday ? 'var(--fluoro)' : '#5A5D63' }} />
+                    <div style={{ width: '100%', height: Math.max(v ? 3 : 0, h), background: v > cap ? 'var(--orange)' : isToday ? 'var(--bone)' : '#5A5D63' }} />
                   </div>
-                  <span className="mono" style={{ fontSize: 12, color: isToday ? 'var(--fluoro)' : 'var(--dim)' }}>{'MTWTFSS'[i]}</span>
+                  <span className="mono" style={{ fontSize: 12, color: isToday ? 'var(--bone)' : 'var(--dim)' }}>{'MTWTFSS'[i]}</span>
                 </div>
               )
             })}
@@ -184,7 +183,7 @@ function CloseWeek({ entries, cap }: { entries: MoneyEntry[]; cap: number }) {
   }
   return (
     <Section className="c12" label={`Week of ${short(env.days[0])} · money check-in`} title={env.left >= 0 ? `KES ${kes(env.spent)} of ${kes(env.weekCap)}. Under the cap.` : `KES ${kes(env.spent)} of ${kes(env.weekCap)}. Over by ${kes(-env.left)}.`}>
-      <div className="card cut" style={{ borderColor: env.left >= 0 ? 'var(--fluoro)' : 'var(--orange)' }}>
+      <div className="card cut" style={{ borderColor: env.left >= 0 ? 'var(--bone)' : 'var(--orange)' }}>
         <p className="body" style={{ margin: 0 }}>{left ? `KES ${kes(left)} is left in the envelope. Sweep it to the kit fund and it counts toward the first 2-light kit.${day === 0 ? ' Log anything else from today first.' : ''}` : 'Nothing left to sweep this time. A new envelope starts Monday.'}</p>
         <div className="row" style={{ gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
           {left > 0 && <button className="btn primary" onClick={() => close(true)}>Sweep KES {kes(left)} to the kit fund</button>}
@@ -219,7 +218,7 @@ function FulizaCard({ f }: { f: Fuliza }) {
   const [owed, setOwed] = useState(String(f.owed))
   return (
     <div className="card cut" style={{ borderColor: f.owed ? 'var(--orange)' : undefined }}>
-      <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><span className="dot" style={{ fontSize: 40, lineHeight: .9, color: f.owed ? 'var(--orange)' : 'var(--fluoro)' }}>{kes(f.owed)}</span><span className="small">owed of a {kes(f.limit)} limit{f.due && f.owed ? ` · due ${short(f.due)}` : ''}</span></div>
+      <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><span className="dot" style={{ fontSize: 40, lineHeight: .9, color: f.owed ? 'var(--orange)' : 'var(--bone)' }}>{kes(f.owed)}</span><span className="small">owed of a {kes(f.limit)} limit{f.due && f.owed ? ` · due ${short(f.due)}` : ''}</span></div>
       <div style={{ marginTop: 10 }}><Seg pct={f.owed / f.limit * 100} h={6} color="var(--orange)" /></div>
       <p className="small" style={{ margin: '10px 0 0' }}>{f.owed ? 'Fuliza charges every day it stays open. Clearing it comes before any spending above the cap.' : 'Clear. Keep it that way: Fuliza fees are money for nothing.'}</p>
       {edit ? (
@@ -237,7 +236,7 @@ function FulizaCard({ f }: { f: Fuliza }) {
 }
 
 const KIND_LABEL = (m: MoneyEntry) => m.kind === 'earned' ? sourceLabel(m.source) : m.kind === 'saved' ? (m.amount < 0 ? 'out of pot' : 'to a pot') : m.big ? 'big one-off' : (m.category ?? 'spent')
-const KIND_COLOR = (m: MoneyEntry) => m.kind === 'earned' ? 'var(--fluoro)' : m.kind === 'saved' ? 'var(--ochre)' : m.big ? 'var(--orange)' : 'var(--dim)'
+const KIND_COLOR = (m: MoneyEntry) => m.kind === 'earned' ? 'var(--bone)' : m.kind === 'saved' ? 'var(--ochre)' : m.big ? 'var(--orange)' : 'var(--dim)'
 
 function Recent({ entries }: { entries: MoneyEntry[] }) {
   return (
@@ -245,7 +244,7 @@ function Recent({ entries }: { entries: MoneyEntry[] }) {
       {entries.map((m) => (
         <div key={m.id} className="row-item">
           <div style={{ flex: 1, minWidth: 0 }}><div className="t" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.note || 'No note'}</div><div className="s"><span style={{ color: KIND_COLOR(m) }}>{KIND_LABEL(m)}</span> · {short(m.date)}{m.code ? ' · M-Pesa' : ''}</div></div>
-          <span className="mono" style={{ fontSize: 15, color: m.kind === 'earned' ? 'var(--fluoro)' : undefined }}>{m.kind === 'spent' ? '−' : m.kind === 'earned' ? '+' : ''}{kes(Math.abs(m.amount))}</span>
+          <span className="mono" style={{ fontSize: 15, color: m.kind === 'earned' ? 'var(--bone)' : undefined }}>{m.kind === 'spent' ? '−' : m.kind === 'earned' ? '+' : ''}{kes(Math.abs(m.amount))}</span>
           <button className="iconbtn" aria-label="Delete entry" onClick={() => db.money.delete(m.id!)}><Icon name="x" size={16} /></button>
         </div>
       ))}
@@ -344,7 +343,7 @@ function NewPot({ onDone, order }: { onDone: () => void; order: number }) {
   return (
     <form className="card cut stack" style={{ gap: 12, maxWidth: 520 }} onSubmit={async (e) => { e.preventDefault(); if (!name.trim()) return; await db.goals.add({ id: `pot-${Date.now()}`, name: name.trim(), book, target: num(target) || null, note: '', order, home: 'Ziidi' }); onDone() }}>
       <label className="field"><span className="label">Pot</span><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Trip to Diani" /></label>
-      <div className="chips">{(['personal', 'business'] as const).map((b) => <button type="button" key={b} className={`chip${book === b ? ' on' : ''}`} onClick={() => setBook(b)}>{b.toUpperCase()}</button>)}</div>
+      <div className="chips">{(['personal', 'business'] as const).map((b) => <button type="button" key={b} className={`chip${book === b ? ' on' : ''}`} onClick={() => setBook(b)}>{b}</button>)}</div>
       <label className="field"><span className="label">Target · KES (optional)</span><input className="input" inputMode="numeric" value={target} onChange={(e) => setTarget(e.target.value)} /></label>
       <div className="row" style={{ gap: 8 }}><button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn light" style={{ flex: 2 }}>Add pot</button></div>
     </form>
@@ -399,7 +398,7 @@ function Payday({ entries, plan }: { entries: MoneyEntry[]; plan: MoneyPlan }) {
       vibrate([30, 40, 30, 40, 60])
     } finally { busy.current = false }
   }
-  const tone = { bill: 'var(--muted)', pot: 'var(--fluoro)', envelope: 'var(--bone)', family: 'var(--ochre)' }
+  const tone = { bill: 'var(--muted)', pot: 'var(--bone)', envelope: 'var(--bone)', family: 'var(--ochre)' }
   return (
     <div className="card cut">
       <div className="between"><span className="label">{salaryIn ? 'Salary logged' : 'Expected salary'} · {windowMonth ? `payday ${short(ymd(next))}` : `next payday ${short(ymd(next))}`}</span><span className="mono" style={{ fontSize: 18 }}>{kes(salary)}</span></div>
@@ -411,14 +410,14 @@ function Payday({ entries, plan }: { entries: MoneyEntry[]; plan: MoneyPlan }) {
           </div>
         ))}
         <div className="kv" style={{ borderTop: '1px solid var(--line)' }}>
-          <span className="stack" style={{ gap: 4 }}><span style={{ fontSize: 15, color: rest < 0 ? 'var(--red)' : 'var(--fluoro)', fontWeight: 600 }}>{rest < 0 ? 'Short by' : 'Left to give a job'}</span>
+          <span className="stack" style={{ gap: 4 }}><span style={{ fontSize: 15, color: rest < 0 ? 'var(--red)' : 'var(--bone)', fontWeight: 600 }}>{rest < 0 ? 'Short by' : 'Left to give a job'}</span>
             {rest > 0 && <select className="input" aria-label="Where the rest goes" value={restTo} onChange={(e) => setRestTo(e.target.value)} style={{ height: 40, padding: '0 10px', fontSize: 14 }}>{pots.map((p) => <option key={p.id} value={p.id}>to {p.name}</option>)}</select>}
           </span>
-          <span className="mono" style={{ color: rest < 0 ? 'var(--red)' : 'var(--fluoro)' }}>{kes(Math.abs(rest))}</span>
+          <span className="mono" style={{ color: rest < 0 ? 'var(--red)' : 'var(--bone)' }}>{kes(Math.abs(rest))}</span>
         </div>
       </div>
       {rest < 0 && <p className="small" style={{ color: 'var(--orange)', margin: '8px 0 0' }}>The plan asks for more than the salary. Lower a pot's monthly amount or the family line in Your plan.</p>}
-      {isDone ? <p className="small" style={{ margin: '14px 0 0', color: 'var(--fluoro)' }}>Done for this payday. Pots are topped up; bills wait for their due dates.</p>
+      {isDone ? <p className="small" style={{ margin: '14px 0 0', color: 'var(--bone)' }}>Done for this payday. Pots are topped up; bills wait for their due dates.</p>
         : <button className="btn primary cut stamp" style={{ marginTop: 14, width: '100%' }} disabled={!windowMonth && !salaryIn} onClick={confirm}>{windowMonth || salaryIn ? 'Split it' : `Opens around ${short(ymd(addDays(next, -3)))}`}</button>}
       <p className="small" style={{ margin: '10px 0 0' }}>Splitting moves the pot lines into their pots. Bills come off when you mark them paid; the everyday envelope stays on M-Pesa.</p>
     </div>
@@ -478,7 +477,7 @@ function BillForm({ onDone }: { onDone: () => void }) {
         <label className="field" style={{ flex: 2 }}><span className="label">Bill</span><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Home internet" /></label>
         <label className="field" style={{ flex: 1 }}><span className="label">KES</span><input className="input" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="3,000" /></label>
       </div>
-      <div className="field"><span className="label">Repeats</span><div className="chips">{CADENCE.map(([k, l]) => <button type="button" key={k} className={`chip${cadence === k ? ' on' : ''}`} onClick={() => setCadence(k)}>{l.toUpperCase()}</button>)}</div></div>
+      <div className="field"><span className="label">Repeats</span><div className="chips">{CADENCE.map(([k, l]) => <button type="button" key={k} className={`chip${cadence === k ? ' on' : ''}`} onClick={() => setCadence(k)}>{l}</button>)}</div></div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
         <label className="field" style={{ flex: 1, minWidth: 140 }}><span className="label">Next due</span><input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value || ymd())} /></label>
         {cadence === 'monthly' && <label className="field" style={{ flex: 1, minWidth: 140 }}><span className="label">Last payment · optional</span><input className="input" type="month" value={ends} onChange={(e) => setEnds(e.target.value)} /></label>}
@@ -539,7 +538,7 @@ function PresetEditor() {
           <label className="field" style={{ flex: 1, minWidth: 90 }}><span className="label">KES</span><input className="input" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="blank asks" /></label>
           <label className="field" style={{ flex: 1, minWidth: 90 }}><span className="label">Cheaper option</span><input className="input" inputMode="numeric" value={alt} onChange={(e) => setAlt(e.target.value)} placeholder="optional" /></label>
         </div>
-        <div className="chips">{CATEGORIES.slice(0, 8).map((c) => <button type="button" key={c} className={`chip${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c.toUpperCase()}</button>)}</div>
+        <div className="chips">{CATEGORIES.slice(0, 8).map((c) => <button type="button" key={c} className={`chip${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}</div>
         <button className="btn sm light" style={{ alignSelf: 'flex-start' }}>Add</button>
       </form>
     </div>
@@ -644,7 +643,7 @@ function Month({ entries }: { entries: MoneyEntry[] }) {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 'var(--gap)' }}>
           <Stat label="Money in" value={kes(earned)} of="KES" />
           <Stat label="Spent" value={kes(spent)} of={`KES · ${kes(sum((m) => m.kind === 'spent' && !!m.big))} big one-offs`} />
-          <Stat label="Into pots" value={kes(saved)} of="KES" hi />
+          <Stat label="Into pots" value={kes(saved)} of="KES" />
           <Stat label="Kept" value={earned ? `${Math.round(saved / earned * 100)}%` : '–'} of="of money in, into pots" />
         </div>
       </Section>
@@ -666,17 +665,17 @@ function Month({ entries }: { entries: MoneyEntry[] }) {
           {!sources.length && <p className="empty">No money in logged this month.</p>}
         </div>
       </Section>
-      <Section className="c12" label={`Kit fund · KES ${kes(kit)} of 215,000 · KES thousands, 2027`} title="Plan vs saved" action={<div className="row" style={{ gap: 14 }}><span className="meta"><span style={{ display: 'inline-block', width: 10, height: 10, background: '#3A3D42', marginRight: 6 }} />Plan</span><span className="meta"><span style={{ display: 'inline-block', width: 10, height: 10, background: 'var(--fluoro)', marginRight: 6 }} />Saved</span></div>}>
+      <Section className="c12" label={`Kit fund · KES ${kes(kit)} of 215,000 · KES thousands, 2027`} title="Plan vs saved" action={<div className="row" style={{ gap: 14 }}><span className="meta"><span style={{ display: 'inline-block', width: 10, height: 10, background: '#3A3D42', marginRight: 6 }} />Plan</span><span className="meta"><span style={{ display: 'inline-block', width: 10, height: 10, background: 'var(--bone)', marginRight: 6 }} />Saved</span></div>}>
         <div className="card">
           <div className="row" style={{ gap: 6, alignItems: 'flex-end' }} role="img" aria-label={`Kit fund plan for 2027, ending at ${kes(max)} KES in December. Saved so far: ${kes(kit)} KES.`}>
             {KIT_PATH.map((v, i) => (
               <div key={i} className="stack" style={{ flex: 1, alignItems: 'center', gap: 8 }}>
-                <span className="mono" style={{ fontSize: 11, color: i === curM ? 'var(--fluoro)' : 'var(--faint)' }}>{Math.round(v / 1000)}</span>
+                <span className="mono" style={{ fontSize: 12, color: i === curM ? 'var(--bone)' : 'var(--faint)' }}>{Math.round(v / 1000)}</span>
                 <div style={{ width: '100%', height: 140, display: 'flex', alignItems: 'flex-end', position: 'relative' }}>
                   <div style={{ width: '100%', height: Math.max(2, v / max * 140), background: i === curM ? '#5A5D63' : '#2E3034' }} />
-                  {i <= curM && actual[i] > 0 && <div style={{ position: 'absolute', left: '22%', width: '56%', bottom: 0, height: Math.max(2, Math.min(140, actual[i] / max * 140)), background: 'var(--fluoro)' }} />}
+                  {i <= curM && actual[i] > 0 && <div style={{ position: 'absolute', left: '22%', width: '56%', bottom: 0, height: Math.max(2, Math.min(140, actual[i] / max * 140)), background: 'var(--bone)' }} />}
                 </div>
-                <span className="mono" style={{ fontSize: 12, color: i === curM ? 'var(--fluoro)' : 'var(--dim)' }}>{monthShort(i)[0]}</span>
+                <span className="mono" style={{ fontSize: 12, color: i === curM ? 'var(--bone)' : 'var(--dim)' }}>{monthShort(i)[0]}</span>
               </div>
             ))}
           </div>

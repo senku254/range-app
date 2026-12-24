@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { askRange, aiErrorText } from '../ai'
 import { Icon } from '../ui/bits'
 
-const SUGGEST = ["What's my next step on RANGE Kit?", 'How much have I saved toward the kit?', "What's due this week?", 'How has my training and sleep been?']
+const SUGGEST = ['What’s my next step on RANGE Kit?', 'How much have I saved toward the kit?', 'What’s due this week?', 'How has my training and sleep been?']
 
 export default function AskPanel({ full = false }: { full?: boolean }) {
   const [q, setQ] = useState('')
@@ -26,7 +26,7 @@ export default function AskPanel({ full = false }: { full?: boolean }) {
       {loading ? <div className="mono" style={{ fontSize: 13, color: 'var(--dim)' }}><span className="rec">●</span> Thinking with your records…</div>
         : answer ? <div style={{ fontSize: 16, lineHeight: 1.6, color: 'var(--muted)', whiteSpace: 'pre-wrap' }}>{answer}</div>
         : <div className="stack" style={{ gap: 8 }}>{SUGGEST.map((s) => <button key={s} onClick={() => ask(s)} className="btn sm" style={{ justifyContent: 'flex-start', textAlign: 'left', height: 'auto', minHeight: 48, padding: '12px 14px', fontSize: 15 }}>{s}</button>)}</div>}
-      {from && <div className="mono" style={{ fontSize: 12, color: 'var(--dim)', letterSpacing: '.1em', lineHeight: 1.7, textTransform: 'uppercase' }}>From: {from}</div>}
+      {from && <div className="small">From: {from}</div>}
       <div style={{ flex: 1 }} />
       <form onSubmit={(e) => { e.preventDefault(); ask(q) }} className="stack" style={{ gap: 8 }}>
         <label className="label" htmlFor="ask">Ask anything</label>

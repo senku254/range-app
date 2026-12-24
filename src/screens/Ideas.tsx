@@ -26,20 +26,18 @@ function IdeasHome() {
   const done = (ideas ?? []).filter((i) => i.status === 'done')
   return (
     <>
-      <PageHero art="notebook" outline="IDEAS" kicker={<>Ideas · {open.length} on the go</>}
-        title={<>Spark it. <em style={{ color: 'var(--fluoro)' }}>Then shoot it.</em></>}
-        sub="Every idea gets a board: a moodboard from Instagram, Pinterest, YouTube or TikTok links, a shot list and a brief. Spotlight one and it sits at the top of Today." />
+      <PageHero art="notebook" title="Ideas" sub={open.length ? `${open.length} on the go. Spotlight one and its next shot sits on Today.` : 'Every idea gets a board: a moodboard, a shot list and a brief.'} />
       <div className="page">
         <div className="grid-12">
-          <Section className="c5" label="Paste links in too" title="New board"><NewBoard /></Section>
-          <Section className="c7" label="From Capture" title="Idea inbox"><Inbox /></Section>
-          <Section className="c12" label={open.length ? 'Spotlit first' : 'Nothing yet'} title="Boards">
+                    <Section className="c12" label={open.length ? 'Spotlit first' : 'Nothing yet'} title="Boards">
             {open.length ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,300px),1fr))', gap: 'var(--gap)' }}>
                 {open.map((i) => <BoardCard key={i.id} idea={i} items={(items ?? []).filter((x) => x.ideaId === i.id)} />)}
               </div>
-            ) : <div className="card"><p className="empty">Start a board above, or turn a captured idea into one.</p></div>}
+            ) : <div className="card"><p className="empty">Start a board below, or turn a captured idea into one.</p></div>}
           </Section>
+          <Section className="c5" title="New board"><NewBoard /></Section>
+          <Section className="c7" label="From Capture" title="Waiting for a board"><Inbox /></Section>
           {!!done.length && (
             <Section className="c12" label="Done and delivered" title="Wrapped">
               <div className="card rows">
@@ -73,7 +71,7 @@ function NewBoard() {
           placeholder={'Moving postcards from team building\nPaste Instagram or Pinterest links on new lines'} />
       </label>
       <div className="field"><span className="label">Kind</span>
-        <div className="chips">{KINDS.map((k) => <button type="button" key={k} className={`chip${kind === k ? ' on' : ''}`} onClick={() => setKind(kind === k ? null : k)}>{k}</button>)}</div>
+        <div className="chips">{KINDS.map((k) => <button type="button" key={k} className={`chip${kind === k ? ' on' : ''}`} onClick={() => setKind(kind === k ? null : k)}>{k[0] + k.slice(1).toLowerCase()}</button>)}</div>
       </div>
       <div className="row" style={{ gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <label className="field" style={{ flex: '1 1 150px' }}><span className="label">For when</span><input className="input" type="date" value={due} min={ymd()} onChange={(e) => setDue(e.target.value)} /></label>
@@ -117,11 +115,10 @@ export function BoardCard({ idea, items }: { idea: Idea; items: IdeaItem[] }) {
   const shots = items.filter((i) => i.kind === 'SHOT')
   const got = shots.filter((s) => s.done).length
   return (
-    <Tilt className={`cut${idea.spotlight ? ' spot' : ' card'}`} max={4} style={{ height: '100%' }}>
-      {idea.spotlight && <span className="spot-glow" />}
+    <Tilt className="cut card" max={4} style={{ height: '100%' }}>
       <a href={`#/ideas/${idea.id}`} style={{ color: 'inherit', display: 'flex', flexDirection: 'column', gap: 12, height: '100%', position: 'relative' }}>
         <div className="between">
-          <span className="label" style={{ color: idea.spotlight ? 'var(--fluoro)' : undefined }}>{idea.spotlight ? 'Spotlight · ' : ''}{idea.kind} · {STATUS_LABEL[idea.status]}</span>
+          <span className="label" style={{ color: idea.spotlight ? 'var(--bone)' : undefined }}>{idea.spotlight ? 'Spotlight, ' : ''}{idea.spotlight ? idea.kind.toLowerCase() : idea.kind[0] + idea.kind.slice(1).toLowerCase()}, {STATUS_LABEL[idea.status].toLowerCase()}</span>
           {idea.due && <span className="label" style={{ color: idea.due <= ymd() ? 'var(--orange)' : 'var(--muted)' }}>{dueText(idea.due)}</span>}
         </div>
         <div className="serif" style={{ fontSize: 30, lineHeight: 1.05 }}>{idea.title}</div>
@@ -143,7 +140,7 @@ export function RefStrip({ refs, max = 6 }: { refs: IdeaItem[]; max?: number }) 
         const e = parseEmbed(r.url ?? '')
         return <span key={r.id} className={`refthumb ${e ? ({ instagram: 'ig', pinterest: 'pin', youtube: 'yt', tiktok: 'tt' } as Record<string, string>)[e.platform] ?? '' : ''}`}>
           {e?.thumb && <img src={e.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
-          <b>{e ? LABEL[e.platform] : 'LINK'}</b>
+          <b>{e ? LABEL[e.platform] : 'Link'}</b>
         </span>
       })}
       {refs.length > max && <span className="refthumb" style={{ justifyContent: 'center', alignItems: 'center' }}><b>+{refs.length - max}</b></span>}
@@ -168,14 +165,13 @@ function Board({ id }: { id: number }) {
   const got = shots.filter((s) => s.done).length
   const setStatus = (s: Idea['status']) => { vibrate(15); db.ideas.update(id, { status: s, doneAt: s === 'done' ? Date.now() : undefined, ...(s === 'done' ? { spotlight: false } : {}) }) }
   const spot = () => { vibrate(20); db.ideas.update(id, { spotlight: !idea.spotlight }); show(idea.spotlight ? 'Off Today' : 'Spotlit on Today') }
-  const tabs = [['mood', `Moodboard · ${refs.length}`], ['shots', `Shot list · ${got}/${shots.length}`], ['prep', idea.status === 'edit' ? 'Edit prep' : 'Shoot prep'], ['brief', 'Brief']] as const
+  const tabs = [['mood', `Moodboard ${refs.length}`], ['shots', `Shots ${got}/${shots.length}`], ['prep', idea.status === 'edit' ? 'Edit prep' : 'Shoot prep'], ['brief', 'Brief']] as const
   return (
     <>
-      <PageHero art="notebook" outline={idea.kind} kicker={<><a href="#/ideas" style={{ color: 'var(--muted)' }}>Ideas</a> · {idea.kind.toLowerCase()} · {STATUS_LABEL[idea.status]}{idea.due ? ` · ${dueText(idea.due).toLowerCase()}` : ''}</>}
-        title={idea.title} sub={idea.brief.split('\n')[0] || undefined}>
+      <PageHero art="notebook" back={{ href: '#/ideas', label: 'All ideas' }} title={idea.title}
+        sub={[idea.brief.split('\n')[0], idea.due && `Due ${dueText(idea.due).toLowerCase()}`].filter(Boolean).join('. ') || undefined}>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          <button className={`btn${idea.spotlight ? ' primary' : ''} stamp`} onClick={spot} aria-pressed={idea.spotlight}><Icon name="spark" size={16} color={idea.spotlight ? '#0B0B0C' : undefined} />{idea.spotlight ? 'Spotlit on Today' : 'Spotlight on Today'}</button>
-          <a href="#/today" className="btn ghost sm">Back to Today<Icon name="arrow" size={16} /></a>
+          <button className={`btn${idea.spotlight ? ' light' : ''} stamp`} onClick={spot} aria-pressed={idea.spotlight}><Icon name="spark" size={16} color={idea.spotlight ? '#0B0B0C' : undefined} />{idea.spotlight ? 'Spotlit on Today' : 'Spotlight on Today'}</button>
         </div>
       </PageHero>
       <PageTabs tabs={tabs} value={tab} onChange={setTab} label="Board" />
@@ -213,13 +209,13 @@ function Moodboard({ id, refs }: { id: number; refs: IdeaItem[] }) {
   return (
     <div className="stack" style={{ gap: 'var(--s5)' }}>
       <form onSubmit={add} className="card stack" style={{ gap: 12, maxWidth: 720 }}>
-        <label className="field"><span className="label">Paste links · one or many</span>
+        <label className="field"><span className="label">Paste links, one or many</span>
           <textarea className="input" rows={2} style={{ resize: 'vertical' }} value={text} onChange={(e) => setText(e.target.value)}
             onPaste={(e) => { const t = e.clipboardData.getData('text'); if (findLinks(t).length && !text.trim()) { e.preventDefault(); setText(t) } }}
             placeholder="instagram.com/reel/…  pinterest.com/pin/…  pin.it/…  youtu.be/…" />
         </label>
         <div className="row" style={{ gap: 8 }}>
-          <button className="btn primary stamp" style={{ flex: 1 }}><Icon name="plus" size={16} color="#0B0B0C" sw={2.4} />Add to moodboard</button>
+          <button className="btn primary stamp" style={{ flex: 1, minWidth: 0 }}>Add links</button>
           {'clipboard' in navigator && <button type="button" className="btn" onClick={pasteFromClipboard}><Icon name="copy" size={16} />Paste</button>}
         </div>
         {err && <div style={{ color: 'var(--orange)', fontSize: 14 }}>{err}</div>}
@@ -326,8 +322,7 @@ function ShotList({ idea, shots, refs }: { idea: Idea; shots: IdeaItem[]; refs: 
       <section className="c7 stack" style={{ gap: 'var(--gap)' }}>
         <div className="card">
           <div className="between" style={{ alignItems: 'flex-end' }}>
-            <span className="row" style={{ gap: 10, alignItems: 'baseline' }}><span className="dot" style={{ fontSize: 52, lineHeight: .85, color: got && got === shots.length ? 'var(--fluoro)' : 'var(--bone)' }}>{got}</span><span style={{ color: 'var(--muted)' }}>of {shots.length} shots got</span></span>
-            <span className="small">+8 XP a shot</span>
+            <span className="row" style={{ gap: 10, alignItems: 'baseline' }}><span className="dot" style={{ fontSize: 52, lineHeight: .85, color: 'var(--bone)' }}>{got}</span><span style={{ color: 'var(--muted)' }}>of {shots.length} shots got</span></span>
           </div>
           <div style={{ marginTop: 14 }}><Seg pct={shots.length ? got / shots.length * 100 : 0} h={8} /></div>
         </div>
@@ -350,7 +345,7 @@ function ShotList({ idea, shots, refs }: { idea: Idea; shots: IdeaItem[]; refs: 
       <section className="c5 stack" style={{ gap: 'var(--gap)' }}>
         <form onSubmit={submit} className="card stack" style={{ gap: 12 }}>
           <span className="label">Add a shot</span>
-          <div className="chips">{SIZES.map(([k, l]) => <button type="button" key={k} className={`chip${size === k ? ' on' : ''}`} onClick={() => setSize(k)}>{l.toUpperCase()}</button>)}</div>
+          <div className="chips">{SIZES.map(([k, l]) => <button type="button" key={k} className={`chip${size === k ? ' on' : ''}`} onClick={() => setSize(k)}>{l}</button>)}</div>
           <textarea className="input" rows={2} style={{ resize: 'vertical' }} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !text.includes('\n')) { e.preventDefault(); submit(e) } }}
             placeholder="Slow push-in on the group laughing, 35mm" aria-label="Shot" />
           <button className="btn light"><Icon name="plus" size={16} color="#0B0B0C" />Add</button>
@@ -400,10 +395,10 @@ function Prep({ idea, refs, shots }: { idea: Idea; refs: IdeaItem[]; shots: Idea
           <div className="between"><span className="label">{idea.status === 'edit' ? 'Edit prep sheet' : 'Shoot prep sheet'}</span>{idea.prep && <button className="textbtn quiet" onClick={make} disabled={busy}>{busy ? 'Writing…' : 'Redo'}</button>}</div>
           {idea.prep ? (
             <>
-              <div style={{ whiteSpace: 'pre-wrap', fontSize: 16, lineHeight: 1.55, color: 'var(--muted)' }}>{body.split('\n').map((l, i) => /^(BRIEF|PRACTISE FIRST)\s*$/.test(l) ? <div key={i} className="label" style={{ color: 'var(--fluoro)', marginTop: i ? 14 : 0 }}>{l}</div> : <div key={i}>{l}</div>)}</div>
+              <div style={{ whiteSpace: 'pre-wrap', fontSize: 16, lineHeight: 1.55, color: 'var(--muted)' }}>{body.split('\n').map((l, i) => /^(BRIEF|PRACTISE FIRST)\s*$/.test(l) ? <div key={i} className="label" style={{ color: 'var(--bone)', marginTop: i ? 14 : 0 }}>{l}</div> : <div key={i}>{l}</div>)}</div>
               {!!proposed.length && (
                 <div className="stack" style={{ gap: 6 }}>
-                  <div className="label" style={{ color: 'var(--fluoro)', marginTop: 8 }}>Suggested shots</div>
+                  <div className="label" style={{ color: 'var(--bone)', marginTop: 8 }}>Suggested shots</div>
                   {proposed.map((p, i) => <div key={i} className="row" style={{ gap: 10, fontSize: 15 }}><span className="sizechip">{p.size}</span><span>{p.text}</span></div>)}
                   <button className="btn light" style={{ marginTop: 8 }} onClick={addShots} disabled={added}><Icon name="plus" size={16} color="#0B0B0C" />{added ? 'Added to the shot list' : `Add ${proposed.length} to the shot list`}</button>
                 </div>

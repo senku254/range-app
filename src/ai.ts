@@ -1,8 +1,10 @@
 import { db, getKV, PHASES } from './db'
 import { ymd, kes } from './lib'
-import { eventsOn, eventTime, type CalCache, type FeedCache } from './online'
-import { bodyLifeSnapshot, dueText, lifeDue } from './life'
-import { DEFAULT_PLAN, envelope, getFuliza, getPlan, moneySnapshot } from './money'
+import type { CalCache, FeedCache } from './online'
+import { bodyLifeSnapshot, lifeDue } from './life'
+import { getFuliza, moneySnapshot } from './money'
+import { nameShield } from './names'
+import { planLine } from './day'
 
 async function snapshot() {
   const today = ymd()
@@ -46,8 +48,9 @@ async function snapshot() {
 
 const SYSTEM = `You are RANGE, the personal operating system of a Nairobi filmmaker, poster designer and founder of RANGE Kit (camera, lighting and grip rental, launching 2027).
 Rules: Use only the records provided as facts. Never invent amounts, dates, bookings or progress. If the records don't say, say so plainly.
+People appear as Person 1, Person 2 and so on: use those labels exactly as they are.
 Be direct and brief: short sentences, no motivational filler, no emoji. Money is in KES.
-End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: SLATE · RANGE KIT GATES · BODY · LIFE).`
+End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: TASKS · RANGE KIT · MONEY · TRAINING).`
 
 type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
 
@@ -77,8 +80,16 @@ export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'):
   const prompt = mode === 'brief'
     ? 'Write the morning briefing: 3 short sentences max. Start with what matters most today, including fixed calendar events, name the one focus, mention anything due soon and unsorted captures if any. Then the FROM line.'
     : question
-  const out = await gemini([{ text: `RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}` }], SYSTEM)
-  return out || 'No answer came back.'
+  // Names of people you check in on never leave the device: they go out as labels and come back as names.
+  const names = await nameShield()
+  const out = await gemini([{ text: names.hide(`RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}`) }], SYSTEM)
+  return names.show(out) || 'No answer came back.'
+}
+
+/** For prompts built from saved ideas: the same name swap as Ask RANGE. */
+async function askWithoutNames(text: string, system: string) {
+  const names = await nameShield()
+  return names.show(await gemini([{ text: names.hide(text) }], system))
 }
 
 const SHOTS = `You are a director of photography planning a shoot for a Nairobi filmmaker and designer.
@@ -89,7 +100,7 @@ No numbering, headings, preamble or closing line.`
 /** A first-pass shot list for an idea board, from its title, brief and reference captions. */
 export async function draftShots(title: string, brief: string, refs: string[], existing: string[]): Promise<string> {
   const text = `IDEA: ${title}\nBRIEF: ${brief || '(none)'}\nREFERENCES: ${refs.length ? refs.join('; ') : '(none)'}${existing.length ? `\nALREADY ON THE LIST (don't repeat): ${existing.join('; ')}` : ''}`
-  return gemini([{ text }], SHOTS)
+  return askWithoutNames(text, SHOTS)
 }
 
 /** Skill tags and a one-line takeaway for a saved tutorial or reference. */
@@ -126,7 +137,7 @@ BRIEF: ${idea.brief || '(none)'}
 ON THE MOODBOARD: ${refs.length ? refs.join('; ') : '(none)'}
 SAVED REFERENCES (numbered): ${saves.length ? saves.map((s, i) => `[${i + 1}] ${s}`).join('; ') : '(none)'}
 SHOTS ALREADY ON THE LIST: ${shots.length ? shots.join('; ') : '(none)'}`
-  return gemini([{ text }], PREP)
+  return askWithoutNames(text, PREP)
 }
 
 const LEARN = `A filmmaker, editor and designer saved this tutorial or reference to learn from. You get its sound and, if there are any, stills taken across the video in order.
@@ -204,34 +215,9 @@ export const aiErrorText = (e: unknown) => {
 
 /** Offline briefing built from local records, used when AI is off or unreachable. */
 export async function localBriefing(): Promise<string> {
-  const today = ymd()
-  const [court, focus, tasks, unsorted, jobs, courtTime] = await Promise.all([
-    db.court.get(today), getKV<{ title: string }>('focus', { title: '' }),
-    db.tasks.where('date').belowOrEqual(today).filter((t) => !t.done).toArray(),
-    db.captures.filter((c) => !c.filed).count(), db.jobs.filter((j) => j.stage < 4 && !!j.due).toArray(),
-    getKV('courtTime', '06:00'),
-  ])
-  const parts: string[] = []
-  if (!court && new Date().getHours() < 9) parts.push(`Court at ${courtTime}.`)
-  const cal = await getKV<CalCache | null>('calendarCache', null)
-  const now = new Date()
-  const left = cal ? eventsOn(cal.events, today).filter((e) => !e.allDay && new Date(e.start) > now) : []
-  if (left.length) parts.push(`${left[0].title} at ${eventTime(left[0])}${left.length > 1 ? `, then ${left.length - 1} more on the calendar` : ''}.`)
-  if (focus.title) parts.push(`Thirty minutes on ${focus.title} before you open Resolve.`)
-  const soon = jobs.sort((a, b) => a.due.localeCompare(b.due))[0]
-  if (soon) parts.push(`${soon.title} is due ${soon.due}.`)
-  else if (tasks.length) parts.push(`${tasks.length} open on the slate.`)
-  const life = await lifeDue(today)
-  const bill = life.bills.find((b) => b.due <= ymd(new Date(Date.now() + 2 * 86400000)))
-  if (bill) parts.push(`${bill.name} (KES ${kes(bill.amount)}) is due ${bill.due < today ? 'and late' : dueText(bill.due, today).toLowerCase()}.`)
-  const plan = await getPlan()
-  if (plan) {
-    const env = envelope(await db.money.where('date').aboveOrEqual(ymd(new Date(Date.now() - 8 * 86400000))).toArray(), plan.dailyCap ?? DEFAULT_PLAN.dailyCap, today)
-    parts.push(env.safe >= 0 ? `KES ${kes(env.safe)} safe to spend today, ${kes(Math.max(0, env.left))} left this week.` : `Over today's money by KES ${kes(-env.safe)}: keep tomorrow light.`)
-  }
-  const fz = await getFuliza()
+  const parts = [await planLine()]
+  const [fz, life] = await Promise.all([getFuliza(), lifeDue(ymd())])
   if (fz.owed) parts.push(`Fuliza: KES ${kes(fz.owed)} owed. Clear it first.`)
   if (life.checkins.length) parts.push(`Check in with ${life.checkins[0].name}.`)
-  if (unsorted) parts.push(`${unsorted} capture${unsorted > 1 ? 's' : ''} waiting to be sorted.`)
-  return parts.join(' ') || 'A clear day. Pick one thing and start.'
+  return parts.join(' ')
 }

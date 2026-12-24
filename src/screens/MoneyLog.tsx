@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db'
 import { kes, vibrate, ymd } from '../lib'
@@ -6,7 +6,9 @@ import {
   CATEGORIES, DEFAULT_PLAN, SOURCES, envelope, getPayeeCats, getPlan, getPresets, guessCategory, importMpesa,
   knownCodes, parseMpesa, rememberPayee, routeIncome, txKey, type Category, type ImportRow, type Preset, type Source,
 } from '../money'
-import { Icon } from '../ui/bits'
+import { Check } from '../ui/bits'
+import { Sheet } from '../ui/sheet'
+import { toast } from '../ui/toast'
 
 export type LogMode = 'spend' | 'income' | 'move' | 'mpesa'
 export interface LogInit { mode?: LogMode; text?: string; amount?: number; note?: string; category?: Category; big?: boolean; potId?: string }
@@ -17,51 +19,44 @@ export const openMoneyLog = (init: LogInit = {}) => dispatchEvent(new CustomEven
 /** Logs one of your one-tap spends straight away. Returns false when the preset needs an amount. */
 export async function logPreset(p: Preset) {
   if (!p.amount) { openMoneyLog({ mode: 'spend', note: p.label, category: p.category }); return false }
-  await db.money.add({ kind: 'spent', amount: p.amount, note: p.label, payee: p.label, category: p.category, preset: p.label, alt: p.alt, date: ymd(), createdAt: Date.now() })
+  const id = await db.money.add({ kind: 'spent', amount: p.amount, note: p.label, payee: p.label, category: p.category, preset: p.label, alt: p.alt, date: ymd(), createdAt: Date.now() })
   vibrate(25)
+  toast(`${p.label}, KES ${kes(p.amount)} logged`, () => db.money.delete(id))
   return true
 }
 
 const num = (s: string) => Math.round(Number(s.replace(/[, ]/g, '')) || 0)
-const TITLES: Record<LogMode, string> = { spend: 'Spend.', income: 'Money in.', move: 'Move it.', mpesa: 'From M-Pesa.' }
+const TITLES: Record<LogMode, string> = { spend: 'Log a spend', income: 'Money in', move: 'Move money', mpesa: 'From M-Pesa' }
 
 export default function MoneyLog({ init, onClose }: { init: LogInit; onClose: () => void }) {
   const [mode, setMode] = useState<LogMode>(init.mode ?? (init.text ? 'mpesa' : 'spend'))
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    addEventListener('keydown', k); return () => removeEventListener('keydown', k)
-  }, [onClose])
   return (
-    <div className="sheet-back" onClick={onClose}>
-      <div className="sheet rise" role="dialog" aria-modal="true" aria-label="Log money" onClick={(e) => e.stopPropagation()}>
-        <div style={{ width: 40, height: 4, background: '#3A3D42', margin: '0 auto' }} />
-        <div className="between"><div className="shout" style={{ fontSize: 26 }}>{TITLES[mode]}</div><button onClick={onClose} className="textbtn quiet">Close</button></div>
+    <Sheet title={TITLES[mode]} onClose={onClose}>
         <div className="chips" role="tablist" aria-label="What kind of money">
           {([['spend', 'Spend'], ['income', 'Money in'], ['move', 'Move to a pot'], ['mpesa', 'M-Pesa text']] as const).map(([k, l]) =>
-            <button key={k} role="tab" aria-selected={mode === k} className={`chip${mode === k ? ' on' : ''}`} onClick={() => setMode(k)}>{l.toUpperCase()}</button>)}
+            <button key={k} role="tab" aria-selected={mode === k} className={`chip${mode === k ? ' on' : ''}`} onClick={() => setMode(k)}>{l}</button>)}
         </div>
         {mode === 'spend' && <SpendForm init={init} onDone={onClose} />}
-        {mode === 'income' && <IncomeForm onDone={onClose} />}
+        {mode === 'income' && <IncomeForm init={init} onDone={onClose} />}
         {mode === 'move' && <MoveForm init={init} onDone={onClose} />}
         {mode === 'mpesa' && <MpesaForm text={init.text ?? ''} onDone={onClose} />}
-      </div>
-    </div>
+    </Sheet>
   )
 }
 
 function Amount({ value, onChange, autoFocus = true }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
   return (
-    <label className="stack" style={{ gap: 6 }}><span className="label">Amount · KES</span>
+    <label className="stack" style={{ gap: 6 }}><span className="label">Amount, KES</span>
       <input className="input dot" inputMode="decimal" autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder="0" style={{ fontSize: 40, height: 72, letterSpacing: '.02em' }} />
     </label>
   )
 }
 
-function Toggle({ on, onClick, title, sub, color = 'var(--fluoro)' }: { on: boolean; onClick: () => void; title: string; sub: string; color?: string }) {
+function Toggle({ on, onClick, title, sub }: { on: boolean; onClick: () => void; title: string; sub: string }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={on} className="row" style={{ gap: 14, padding: '12px 14px', border: `1.5px solid ${on ? color : 'var(--line)'}`, background: on ? 'rgba(228,255,26,.06)' : 'transparent', textAlign: 'left' }}>
-      <span className={`check${on ? ' on' : ''}`} style={on ? { background: color, borderColor: color } : undefined}>{on && <Icon name="check" size={14} color="#0B0B0C" sw={3} />}</span>
-      <span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 650, color: on ? color : 'var(--bone)' }}>{title}</span><span className="small">{sub}</span></span>
+    <button type="button" onClick={onClick} aria-pressed={on} className="row" style={{ gap: 14, padding: '12px 14px', border: `1px solid ${on ? '#6B7079' : 'var(--edge)'}`, background: on ? 'var(--panel2)' : 'transparent', textAlign: 'left' }}>
+      <Check on={on} />
+      <span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 650 }}>{title}</span><span className="small">{sub}</span></span>
     </button>
   )
 }
@@ -92,26 +87,26 @@ function SpendForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
     e.preventDefault()
     if (!n) return
     const p = preset && preset.label === note ? preset : null
-    await db.money.add({ kind: 'spent', amount: n, note: note.trim(), payee: note.trim() || undefined, category, big: big || undefined, potId: big && potId ? potId : undefined, preset: p?.label, alt: p?.alt, date, createdAt: Date.now() })
+    const id = await db.money.add({ kind: 'spent', amount: n, note: note.trim(), payee: note.trim() || undefined, category, big: big || undefined, potId: big && potId ? potId : undefined, preset: p?.label, alt: p?.alt, date, createdAt: Date.now() })
     await rememberPayee(note, category)
-    vibrate(30); onDone()
+    vibrate(30); toast(`${note.trim() || category}, KES ${kes(n)} logged`, () => db.money.delete(id)); onDone()
   }
   const after = env && !big && date === today ? env.safe - n : null
   return (
     <form onSubmit={save} className="stack" style={{ gap: 14 }}>
       {!!presets?.length && (
         <div className="stack" style={{ gap: 6 }}><span className="label">Your usual</span>
-          <div className="chips">{presets.map((p) => <button type="button" key={p.label} className={`chip${preset?.label === p.label ? ' on' : ''}`} onClick={() => pick(p)}>{p.label.toUpperCase()}{p.amount ? ` · ${kes(p.amount)}` : ''}</button>)}</div>
+          <div className="chips">{presets.map((p) => <button type="button" key={p.label} className={`chip${preset?.label === p.label ? ' on' : ''}`} onClick={() => pick(p)}>{p.label}{p.amount ? ` · ${kes(p.amount)}` : ''}</button>)}</div>
         </div>
       )}
       <Amount value={amount} onChange={setAmount} autoFocus={!init.note} />
       <label className="stack" style={{ gap: 6 }}><span className="label">What or where</span>
         <input className="input" value={note} onChange={(e) => { setNote(e.target.value); setPreset(null) }} placeholder="Naivas, lunch, KPLC tokens" autoFocus={!!init.note && !init.amount} />
       </label>
-      <div className="stack" style={{ gap: 6 }}><span className="label">Category{cat ? '' : ' · guessed'}</span>
-        <div className="chips">{CATEGORIES.map((c) => <button type="button" key={c} className={`chip${category === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c.toUpperCase()}</button>)}</div>
+      <div className="stack" style={{ gap: 6 }}><span className="label">Category{cat ? '' : ' (guessed)'}</span>
+        <div className="chips">{CATEGORIES.map((c) => <button type="button" key={c} className={`chip${category === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c}</button>)}</div>
       </div>
-      <Toggle on={big} onClick={() => setBig(!big)} title="Big one-off" sub="An appliance, a trip, a repair. Kept outside the daily cap." color="var(--ochre)" />
+      <Toggle on={big} onClick={() => setBig(!big)} title="Big one-off" sub="An appliance, a trip, a repair. Kept outside the daily cap." />
       {big && (
         <label className="stack" style={{ gap: 6 }}><span className="label">Paid from</span>
           <select className="input" value={potId} onChange={(e) => setPotId(e.target.value)}>
@@ -127,12 +122,12 @@ function SpendForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
   )
 }
 
-function IncomeForm({ onDone }: { onDone: () => void }) {
+function IncomeForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
   const today = ymd()
   const pots = usePots()
-  const [amount, setAmount] = useState('')
+  const [amount, setAmount] = useState(init.amount ? String(init.amount) : '')
   const [source, setSource] = useState<Source>('gig')
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState(init.note ?? '')
   const [date, setDate] = useState(today)
   const [route, setRoute] = useState(true)
   const n = num(amount)
@@ -151,7 +146,7 @@ function IncomeForm({ onDone }: { onDone: () => void }) {
     <form onSubmit={save} className="stack" style={{ gap: 14 }}>
       <Amount value={amount} onChange={setAmount} />
       <div className="stack" style={{ gap: 6 }}><span className="label">From</span>
-        <div className="chips">{SOURCES.map(([k, l]) => <button type="button" key={k} className={`chip${source === k ? ' on' : ''}`} onClick={() => setSource(k)}>{l.toUpperCase()}</button>)}</div>
+        <div className="chips">{SOURCES.map(([k, l]) => <button type="button" key={k} className={`chip${source === k ? ' on' : ''}`} onClick={() => setSource(k)}>{l}</button>)}</div>
       </div>
       <label className="stack" style={{ gap: 6 }}><span className="label">Note</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={source === 'gig' ? 'Poster for a client' : source === 'commission' ? 'Brokered day, 2 lights' : ''} /></label>
       <label className="stack" style={{ gap: 6 }}><span className="label">Date</span><input className="input" type="date" value={date} max={today} onChange={(e) => setDate(e.target.value || today)} /></label>
@@ -236,16 +231,16 @@ function MpesaForm({ text, onDone }: { text: string; onDone: () => void }) {
                   <div style={{ fontSize: 16, fontWeight: 600 }}>{r.tx.payee || 'Not recognised'}</div>
                   <div className="small">{new Date(`${r.tx.date}T00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · {r.tx.code}{r.tx.fee ? ` · fee ${kes(r.tx.fee)}` : ''}{dupe ? (known?.has(key) ? ' · already logged' : ' · pasted twice') : ''}</div>
                 </div>
-                <span className="mono" style={{ fontSize: 17, color: r.tx.kind === 'income' ? 'var(--fluoro)' : 'var(--bone)' }}>{kes(r.tx.amount)}</span>
+                <span className="mono" style={{ fontSize: 17, color: r.tx.kind === 'income' ? 'var(--bone)' : 'var(--bone)' }}>{kes(r.tx.amount)}</span>
               </div>
               {r.tx.fuliza ? (
                 <p className="small" style={{ margin: '8px 0 0' }}>{r.tx.kind === 'fuliza' ? `Fuliza: KES ${kes(r.tx.fuliza.owed)} owed${r.tx.fuliza.due ? `, due ${r.tx.fuliza.due}` : ''}. The fee (KES ${kes(r.tx.fuliza.fee)}) goes under Fees; the spend itself comes in its own text.` : `Fuliza repaid. Owed now: KES ${kes(r.tx.fuliza.owed)}.`}</p>
               ) : !dupe && (
                 <div className="stack" style={{ gap: 8, marginTop: 10 }}>
-                  <div className="chips">{(['spend', 'income', 'save', 'unsave', 'skip'] as const).map((k) => <button type="button" key={k} className={`chip${r.as === k ? ' on' : ''}`} onClick={() => set(key, { as: k })}>{AS_LABEL[k].toUpperCase()}</button>)}</div>
+                  <div className="chips">{(['spend', 'income', 'save', 'unsave', 'skip'] as const).map((k) => <button type="button" key={k} className={`chip${r.as === k ? ' on' : ''}`} onClick={() => set(key, { as: k })}>{AS_LABEL[k]}</button>)}</div>
                   {r.as === 'spend' && <div className="row" style={{ gap: 8 }}>
                     <select className="input" aria-label="Category" value={r.category} onChange={(e) => set(key, { category: e.target.value as Category })} style={{ flex: 1 }}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
-                    <button type="button" className={`chip${r.big ? ' on' : ''}`} onClick={() => set(key, { big: !r.big })}>BIG ONE-OFF</button>
+                    <button type="button" className={`chip${r.big ? ' on' : ''}`} onClick={() => set(key, { big: !r.big })}>Big one-off</button>
                   </div>}
                   {r.as === 'income' && <select className="input" aria-label="Source" value={r.source} onChange={(e) => set(key, { source: e.target.value as Source })}>{SOURCES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
                   {(r.as === 'save' || r.as === 'unsave') && <select className="input" aria-label="Pot" value={r.goalId} onChange={(e) => set(key, { goalId: e.target.value })}>{pots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}

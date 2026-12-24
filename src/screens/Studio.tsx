@@ -7,36 +7,40 @@ import { routeIncome } from '../money'
 import { Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs } from '../ui/layout'
+import { toast } from '../ui/toast'
 import { SkillLibrary, SuggestList, useSuggest } from './Skills'
 
 const STAGES = ['Brief', 'Refs', 'Draft', 'Revisions', 'Delivered']
-type T = 'jobs' | 'skills' | 'notebook' | 'notes'
+type T = 'jobs' | 'skills' | 'inbox' | 'notes'
+const sentence = (t: string) => t.startsWith('RANGE') ? t.replace('KIT', 'Kit') : (t[0] + t.slice(1).toLowerCase()).replace(/\b(cst|lut)\b/, (x) => x.toUpperCase()).replace(' · ', ', ')
 const L = ({ children, color }: { children: React.ReactNode; color?: string }) => <div className="label" style={{ color }}>{children}</div>
-const TABS = [['jobs', 'Jobs'], ['skills', 'Skills'], ['notebook', 'Notebook'], ['notes', 'Kit notes']] as const
+const TABS: readonly (readonly [T, string])[] = [['jobs', 'Jobs'], ['skills', 'Skills'], ['inbox', 'Inbox'], ['notes', 'Kit notes']]
 const SUB: Record<T, string> = {
   jobs: 'Client edits, posters and RANGE work, from brief to delivered.',
   skills: 'Tutorials and references you saved, matched back to your shoots, edits, posters and court.',
-  notebook: 'Everything you captured. Keep it, send it to the slate, or turn a voice note into text.',
+  inbox: 'Things you captured that RANGE couldn’t place. Sort them when you have a minute. Older notebook pages are under All.',
   notes: 'Resolve colour transforms, camera notes and the prompts you reuse, ready to copy.',
 }
 
 export default function Studio({ sub }: { sub?: string }) {
-  const [tab, setTab] = useState<T>(sub === 'presets' || sub === 'prompts' ? 'notes' : TABS.some(([k]) => k === sub) ? sub as T : 'jobs')
+  const [tab, setTab] = useState<T>(sub === 'presets' || sub === 'prompts' ? 'notes' : sub === 'notebook' ? 'inbox' : TABS.some(([k]) => k === sub) ? sub as T : 'jobs')
   const active = useLiveQuery(() => db.jobs.filter((j) => j.stage < 4).count(), [])
   return (
     <div className="cinema" style={{ minHeight: '100dvh', background: 'var(--umber)', color: 'var(--sand)' }}>
-      <PageHero art="studio" outline="STUDIO" kicker={<><span className="rec" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', display: 'block' }} />Studio · {active ?? 0} active job{active === 1 ? '' : 's'}</>}
-        title={<span style={{ color: 'var(--sand2)' }}>The <em style={{ color: 'var(--ochre)' }}>{tab}.</em></span>} sub={SUB[tab]} />
+      <PageHero art="studio" title="Studio" sub={tab === 'jobs' && active ? `${active} active job${active === 1 ? '' : 's'}, from brief to delivered.` : SUB[tab]} />
       <PageTabs tabs={TABS} value={tab} onChange={setTab} label="Studio" />
       <div className="page" style={{ paddingTop: 'var(--s3)' }}>
         {tab === 'jobs' && <Jobs />}
         {tab === 'skills' && <SkillLibrary />}
-        {tab === 'notebook' && <Notebook />}
+        {tab === 'inbox' && <Inbox />}
         {tab === 'notes' && <Presets kinds={['CST', 'CHEAT', 'PROMPT']} />}
       </div>
     </div>
   )
 }
+
+/** Delivered jobs remember when, so they show as done on Today and can go back a stage. */
+const setStage = (j: Job, stage: number) => db.jobs.update(j.id!, stage >= 4 ? { stage, prevStage: j.stage < 4 ? j.stage : j.prevStage, doneAt: Date.now() } : { stage, prevStage: undefined, doneAt: undefined })
 
 function Jobs() {
   const jobs = useLiveQuery(() => db.jobs.orderBy('createdAt').reverse().toArray(), [])
@@ -47,18 +51,18 @@ function Jobs() {
     <div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,340px),1fr))', gap: 'var(--gap)' }}>
       {active.map((j) => (
-        <Tilt key={j.id} className="card cut reveal" max={4}>
-          <div className="between"><L>{j.code} · {j.client} · {j.kind}</L><L color={j.due ? 'var(--orange)' : undefined}>{j.due ? `Due ${new Date(j.due + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : 'No date'}</L></div>
+        <Tilt key={j.id} className="card cut" max={4}>
+          <div className="between"><L>{sentence(j.client)} {j.kind.toLowerCase()}, {j.code}</L><L color={j.due ? 'var(--orange)' : undefined}>{j.due ? `Due ${new Date(j.due + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : 'No date'}</L></div>
           <div className="serif" style={{ fontSize: 30, lineHeight: 1.1, color: 'var(--sand2)', marginTop: 10 }}>{j.title}</div>
-          <div className="row" style={{ gap: 4, marginTop: 16 }}>
+          <div className="row" style={{ gap: 4, marginTop: 4 }}>
             {STAGES.map((s, i) => (
-              <button key={s} aria-label={`Set stage ${s}`} onClick={() => { vibrate(15); db.jobs.update(j.id!, { stage: i }) }} style={{ flex: 1, height: 22, border: 0, padding: 0, background: 'transparent', display: 'flex', alignItems: 'center' }}>
+              <button key={s} aria-label={`Set stage ${s}`} onClick={() => { vibrate(15); setStage(j, i) }} style={{ flex: 1, height: 44, border: 0, padding: 0, background: 'transparent', display: 'flex', alignItems: 'center' }}>
                 <span style={{ width: '100%', height: 5, background: i <= j.stage ? (j.client.includes('CLIENT') ? 'var(--orange)' : 'var(--ochre)') : 'var(--umberLine)' }} />
               </button>
             ))}
           </div>
-          <div className="between" style={{ marginTop: 4 }}><span style={{ fontSize: 15, color: 'var(--muted)' }}>{STAGES[j.stage]}</span>
-            <button onClick={() => { vibrate(20); db.jobs.update(j.id!, { stage: Math.min(4, j.stage + 1) }) }} className="textbtn">{j.stage === 3 ? 'Delivered' : `To ${STAGES[j.stage + 1].toLowerCase()}`} <Icon name="arrow" size={14} /></button></div>
+          <div className="between" style={{ marginTop: -4 }}><span style={{ fontSize: 15, color: 'var(--muted)' }}>{STAGES[j.stage]}</span>
+            <button onClick={() => { vibrate(20); setStage(j, Math.min(4, j.stage + 1)) }} className="textbtn">{j.stage === 3 ? 'Delivered' : `To ${STAGES[j.stage + 1].toLowerCase()}`} <Icon name="arrow" size={14} /></button></div>
           {j.stage >= 1 && <JobTips title={j.title} kind={j.kind} stage={j.stage} />}
           <JobFee j={j} />
         </Tilt>
@@ -99,7 +103,7 @@ function JobFee({ j, inline }: { j: Job; inline?: boolean }) {
       <input className="input" aria-label={`Fee for ${j.title}`} inputMode="numeric" autoFocus placeholder="KES" value={v} onChange={(e) => setV(e.target.value)} style={{ width: 110, padding: '8px 10px' }} /><button className="btn sm ochre">Set</button>
     </form>
   )
-  if (j.paidAt) return <span className="small" style={{ marginTop: inline ? 0 : 12, display: 'block', color: 'var(--ochre)' }}>Paid · KES {kes(j.fee ?? 0)}</span>
+  if (j.paidAt) return <span className="small" style={{ marginTop: inline ? 0 : 12, display: 'block', color: 'var(--ochre)' }}>Paid, KES {kes(j.fee ?? 0)}</span>
   return (
     <div className="row" style={{ gap: 12, marginTop: inline ? 0 : 12 }}>
       <button className="textbtn quiet" onClick={() => setEdit(true)}>{j.fee ? `KES ${kes(j.fee)}` : 'Add fee'}</button>
@@ -123,31 +127,32 @@ function JobForm({ onDone, count }: { onDone: () => void; count: number }) {
   return (
     <form className="card cut stack" style={{ gap: 14, marginTop: 16, maxWidth: 620 }}
       onSubmit={(e) => { e.preventDefault(); if (!title.trim()) return; db.jobs.add({ code: `J-${String(count + 1).padStart(3, '0')}`, title: title.trim(), client, kind, stage: 0, due, notes: '', fee: Number(fee.replace(/[, ]/g, '')) || undefined, createdAt: Date.now() }); onDone() }}>
-      <label className="stack" style={{ gap: 6 }}><L>Title</L><input className="input" style={inp} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="76ers playoff poster" /></label>
+      <label className="stack" style={{ gap: 6 }}><L>Title</L><input className="input" style={inp} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Match poster, client draft" /></label>
       <div className="row" style={{ gap: 8 }}>
-        <label className="stack" style={{ gap: 6, flex: 1 }}><L>For</L><select className="input" style={inp} value={client} onChange={(e) => setClient(e.target.value)}><option>CLIENT</option><option>PERSONAL</option><option>RANGE KIT</option><option>RANGE</option></select></label>
-        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Kind</L><select className="input" style={inp} value={kind} onChange={(e) => setKind(e.target.value)}><option>POSTER</option><option>EDIT</option><option>FILM</option><option>DESIGN</option><option>CONTENT</option></select></label>
+        <label className="stack" style={{ gap: 6, flex: 1 }}><L>For</L><select className="input" style={inp} value={client} onChange={(e) => setClient(e.target.value)}><option value="CLIENT">Client</option><option value="PERSONAL">Personal</option><option value="RANGE KIT">RANGE Kit</option><option>RANGE</option></select></label>
+        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Kind</L><select className="input" style={inp} value={kind} onChange={(e) => setKind(e.target.value)}><option value="POSTER">Poster</option><option value="EDIT">Edit</option><option value="FILM">Film</option><option value="DESIGN">Design</option><option value="CONTENT">Content</option></select></label>
       </div>
       <div className="row" style={{ gap: 8 }}>
         <label className="stack" style={{ gap: 6, flex: 1 }}><L>Due</L><input className="input" style={inp} type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
-        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Fee · KES</L><input className="input" style={inp} inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="Paid to the kit fund" /></label>
+        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Fee, KES</L><input className="input" style={inp} inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="Paid to the kit fund" /></label>
       </div>
       <div className="row" style={{ gap: 8 }}><button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn ochre" style={{ flex: 2 }}>Add job</button></div>
     </form>
   )
 }
 
-function Notebook() {
+function Inbox() {
   const caps = useLiveQuery(() => db.captures.orderBy('createdAt').reverse().toArray(), [])
-  const [show, setShow] = useState<'unsorted' | 'all'>('unsorted')
-  const list = (caps ?? []).filter((c) => show === 'all' || !c.filed)
+  const [show, setShow] = useState<'sort' | 'all'>('sort')
+  // Ideas wait in Ideas, so the inbox only holds what has no home yet.
+  const list = (caps ?? []).filter((c) => show === 'all' || (!c.filed && c.type !== 'IDEA'))
   return (
     <div style={{ maxWidth: 820 }}>
       <div className="chips">
-        {(['unsorted', 'all'] as const).map((s) => <button key={s} className={`chip${show === s ? ' on' : ''}`} onClick={() => setShow(s)}>{s.toUpperCase()}</button>)}
+        {([['sort', 'To sort'], ['all', 'All']] as const).map(([k, l]) => <button key={k} aria-pressed={show === k} className={`chip${show === k ? ' on' : ''}`} onClick={() => setShow(k)}>{l}</button>)}
       </div>
       <div className="rows" style={{ marginTop: 8 }}>{list.map((c) => <CaptureRow key={c.id} c={c} />)}</div>
-      {!list.length && <p className="empty" style={{ marginTop: 12 }}>{show === 'unsorted' ? 'All sorted. New captures land here first.' : 'Nothing captured yet.'}</p>}
+      {!list.length && <p className="empty" style={{ marginTop: 12 }}>{show === 'sort' ? 'All sorted. Anything RANGE can’t place lands here.' : 'Nothing captured yet.'}</p>}
     </div>
   )
 }
@@ -164,17 +169,24 @@ function CaptureRow({ c }: { c: Capture }) {
     finally { setBusy(false) }
   }
   useEffect(() => { if (!c.audio) return; const u = URL.createObjectURL(c.audio); setUrl(u); return () => URL.revokeObjectURL(u) }, [c.audio])
-  const toTask = () => { db.tasks.add({ title: c.text || 'Voice note', tag: 'TASK', date: new Date().toISOString().slice(0, 10), done: false, createdAt: Date.now() }); db.captures.update(c.id!, { filed: true, filedTo: 'Slate' }) }
+  const file = async (filed: boolean, filedTo?: string) => { await db.captures.update(c.id!, { filed, filedTo }) }
+  const toTask = async () => {
+    const id = await db.tasks.add({ title: c.text || 'Voice note', tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() })
+    await file(true, 'Tasks'); toast('Added to today', async () => { await db.tasks.delete(id); await file(false) })
+  }
+  const sort = () => dispatchEvent(new CustomEvent('range:sort', { detail: { id: c.id, text: c.text } }))
+  const remove = async () => { await db.captures.delete(c.id!); toast('Deleted', () => db.captures.put(c)) }
   return (
     <div style={{ padding: '16px 0' }}>
-      <div className="between"><L color="var(--ochre)">{c.type}{c.filed && c.filedTo ? ` · ${c.filedTo}` : ''}</L><L>{new Date(c.createdAt).toLocaleString('en-KE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</L></div>
-      {c.text && <div style={{ fontSize: 17, lineHeight: 1.5, color: 'var(--sand2)', marginTop: 8, whiteSpace: 'pre-wrap' }}>{c.text}</div>}
-      {url && <audio controls src={url} style={{ width: '100%', marginTop: 10, height: 40 }} />}
-      <div className="row" style={{ gap: 18, marginTop: 6, flexWrap: 'wrap' }}>
-        {!c.filed && <button onClick={() => db.captures.update(c.id!, { filed: true, filedTo: 'Notebook' })} className="textbtn">Keep</button>}
-        {!c.filed && <button onClick={toTask} className="textbtn">To slate</button>}
-        {c.audio && !c.text && <button onClick={toText} disabled={busy} className="textbtn">{busy ? 'Transcribing…' : 'To text'}</button>}
-        <button onClick={() => db.captures.delete(c.id!)} className="textbtn quiet">Delete</button>
+      <div className="small">{new Date(c.createdAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{c.filed && c.filedTo ? `, went to ${c.filedTo === 'Slate' ? 'Tasks' : c.filedTo}` : ''}</div>
+      {c.text && <div style={{ fontSize: 17, lineHeight: 1.5, color: 'var(--sand2)', marginTop: 6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{c.text}</div>}
+      {url && <audio controls src={url} style={{ width: '100%', marginTop: 10, height: 44 }} />}
+      <div className="row" style={{ gap: 20, marginTop: 4, flexWrap: 'wrap', rowGap: 0 }}>
+        {!c.filed && c.text && <button onClick={sort} className="textbtn">Sort</button>}
+        {!c.filed && <button onClick={toTask} className="textbtn">Do today</button>}
+        {!c.filed && <button onClick={async () => { await file(true, 'Notes'); toast('Kept as a note', () => file(false)) }} className="textbtn">Keep as a note</button>}
+        {c.audio && !c.text && <button onClick={toText} disabled={busy} className="textbtn">{busy ? 'Writing it down…' : 'To text'}</button>}
+        <button onClick={remove} className="textbtn quiet">Delete</button>
       </div>
       {err && <div style={{ fontSize: 14, color: 'var(--orange)', marginTop: 4 }}>{err}</div>}
     </div>
@@ -190,8 +202,8 @@ function Presets({ kinds }: { kinds: string[] }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,320px),1fr))', gap: 'var(--gap)' }}>
       {items?.map((p) => (
-        <Tilt key={p.id} className="card cut reveal" max={3} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <L>{p.source}</L>
+        <Tilt key={p.id} className="card cut" max={3} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <L>{p.source.length > 3 ? sentence(p.source) : p.source}</L>
           <div style={{ fontSize: 19, fontWeight: 650, color: 'var(--sand2)', lineHeight: 1.3 }}>{p.title}</div>
           <pre className="mono" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65, color: 'var(--muted)', whiteSpace: 'pre-wrap' }}>{p.body}</pre>
           <div className="row" style={{ gap: 18, marginTop: 'auto' }}>
@@ -202,7 +214,7 @@ function Presets({ kinds }: { kinds: string[] }) {
       ))}
       {adding ? (
         <form className="card cut stack" style={{ gap: 10 }} onSubmit={(e) => { e.preventDefault(); if (!t.trim()) return; db.presets.add({ kind: k, title: t.trim(), body: b, source: k === 'PROMPT' ? 'PROMPT' : 'PRESET' }); setT(''); setB(''); setAdding(false) }}>
-          <div className="chips">{(['CST', 'PROMPT'] as const).map((x) => <button type="button" key={x} className={`chip${k === x ? ' on' : ''}`} onClick={() => setK(x)}>{x === 'CST' ? 'PRESET' : 'PROMPT'}</button>)}</div>
+          <div className="chips">{(['CST', 'PROMPT'] as const).map((x) => <button type="button" key={x} className={`chip${k === x ? ' on' : ''}`} onClick={() => setK(x)}>{x === 'CST' ? 'Preset' : 'Prompt'}</button>)}</div>
           <input className="input" aria-label="Title" placeholder="Title" value={t} onChange={(e) => setT(e.target.value)} />
           <textarea className="input" aria-label="Body" rows={5} placeholder={k === 'PROMPT' ? 'Prompt text' : 'Settings, node notes'} value={b} onChange={(e) => setB(e.target.value)} style={{ fontFamily: 'var(--mono)', fontSize: 14 }} />
           <button className="btn ochre">Save</button>

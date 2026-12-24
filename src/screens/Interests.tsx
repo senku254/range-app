@@ -42,12 +42,11 @@ export default function Interests() {
 
   return (
     <>
-      <PageHero art="interests" outline="OFF CLOCK" kicker={<>Interests · updated {feed ? `${timeAgo(feed.fetchedAt)} ago` : 'never'}</>}
-        title={<>Off the <em style={{ color: 'var(--fluoro)' }}>clock.</em></>} sub="The stuff you follow, in one place. Read it after the one thing is done." />
+      <PageHero art="interests" title="Off the clock" sub={`What you follow, for after the one thing.${feed ? ` Updated ${timeAgo(feed.fetchedAt)} ago.` : ''}`} />
       <div className="page-tabs">
         <div className="row" style={{ gap: 8, overflowX: 'auto', scrollbarWidth: 'none', paddingBottom: 2 }}>
-          <button className={`chip${filter === 'all' ? ' on' : ''}`} onClick={() => setFilter('all')}>ALL</button>
-          {shown.map((t) => <button key={t} className={`chip${filter === t ? ' on' : ''}`} style={{ flexShrink: 0 }} onClick={() => setFilter(t)}>{t.toUpperCase()}</button>)}
+          <button className={`chip${filter === 'all' ? ' on' : ''}`} onClick={() => setFilter('all')}>All</button>
+          {shown.map((t) => <button key={t} className={`chip${filter === t ? ' on' : ''}`} style={{ flexShrink: 0 }} onClick={() => setFilter(t)}>{t}</button>)}
         </div>
       </div>
       <div className="page" style={{ paddingTop: 'var(--s2)' }}>
@@ -60,10 +59,10 @@ export default function Interests() {
           <div className="grid-12" style={{ marginBottom: 'var(--s5)' }}>
             <Section className="c7" label="Tap to follow or unfollow" title="Topics">
               <div className="card chips">
-                {TOPICS.map((t) => <button key={t.id} className={`chip${topics?.includes(t.id) ? ' on' : ''}`} onClick={() => toggle(t.id)}>{t.label.toUpperCase()}</button>)}
+                {TOPICS.map((t) => <button key={t.id} className={`chip${topics?.includes(t.id) ? ' on' : ''}`} onClick={() => toggle(t.id)}>{t.label}</button>)}
               </div>
             </Section>
-            <Section className="c5" label={`Anything else · up to ${MAX_CUSTOM}`} title="Your own">
+            <Section className="c5" label={`Up to ${MAX_CUSTOM}`} title="Your own">
               <div className="card stack" style={{ gap: 14 }}>
                 <form onSubmit={addMine} className="row" style={{ gap: 8 }}>
                   <input className="input" aria-label="Add an interest" placeholder="Kenya basketball, Sony FX3, moving postcards" value={mine} onChange={(e) => setMine(e.target.value)} />
@@ -71,7 +70,7 @@ export default function Interests() {
                 </form>
                 {custom.length ? (
                   <div className="chips">
-                    {custom.map((id) => <button key={id} className="chip on" aria-label={`Remove ${customLabel(id)}`} onClick={() => toggle(id)}>{customLabel(id).toUpperCase()}<Icon name="x" size={13} color="#0B0B0C" sw={2.4} /></button>)}
+                    {custom.map((id) => <button key={id} className="chip on" aria-label={`Remove ${customLabel(id)}`} onClick={() => toggle(id)}>{customLabel(id)}<Icon name="x" size={13} color="#0B0B0C" sw={2.4} /></button>)}
                   </div>
                 ) : <p className="small" style={{ margin: 0 }}>Type a few words: a team, a camera, a director, a style. RANGE pulls the latest news on it.</p>}
               </div>
@@ -91,11 +90,11 @@ export default function Interests() {
 function Story({ it }: { it: FeedItem }) {
   const [img, setImg] = useState(!!it.image)
   return (
-    <Tilt className="cut reveal" max={4}>
+    <Tilt className="cut" max={4}>
       <a href={it.link} target="_blank" rel="noopener noreferrer" className="card" style={{ color: 'inherit', display: 'flex', flexDirection: 'column', gap: 12, padding: 0, overflow: 'hidden', height: '100%' }}>
         {img && <img src={it.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setImg(false)} style={{ width: '100%', aspectRatio: '16 / 9', objectFit: 'cover', display: 'block', filter: 'saturate(.85) contrast(1.05)' }} />}
         <div style={{ padding: img ? '0 var(--card-pad) var(--card-pad)' : 'var(--card-pad)', display: 'flex', flexDirection: 'column', flex: 1 }}>
-          <div className="mono" style={{ fontSize: 12, color: 'var(--fluoro)', letterSpacing: '.08em' }}>{it.topic.toUpperCase()} · {it.source} · {timeAgo(it.date)}</div>
+          <div className="small">{it.topic}, {it.source}, {timeAgo(it.date)}</div>
           <div style={{ fontSize: 18, fontWeight: 600, lineHeight: 1.35, marginTop: 8 }}>{it.title}</div>
           <div className="row" style={{ gap: 6, marginTop: 'auto', paddingTop: 12, color: 'var(--dim)', fontSize: 14 }}>Read<Icon name="arrow" size={14} color="var(--dim)" /></div>
         </div>

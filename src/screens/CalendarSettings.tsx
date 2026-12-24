@@ -34,7 +34,7 @@ export default function CalendarSettings() {
   const week = cal?.events.length ?? 0
   return (
     <>
-      <div className="between"><span style={{ fontSize: 16 }}>Google Calendar</span><span className="mono" style={{ fontSize: 12, color: 'var(--fluoro)' }}>● ON</span></div>
+      <div className="between"><span style={{ fontSize: 16 }}>Google Calendar</span><span className="small">On</span></div>
       <p style={muted}>{cal ? `Read ${timeAgo(cal.fetchedAt)} ago · ${week} event${week === 1 ? '' : 's'} in the next 7 days. Refreshes every 15 minutes while RANGE is open.` : 'Not read yet.'}</p>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <button className="btn sm" disabled={busy} onClick={async () => { setBusy(true); setMsg((await refreshCalendar(true)) ?? 'Updated.'); setBusy(false) }}>{busy ? 'Reading…' : 'Refresh now'}</button>
