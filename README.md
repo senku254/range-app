@@ -23,7 +23,7 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
   - **Transcripts**: on any saved card, **Listen while it plays** records the embedded video as it plays (the laptop shares the tab's sound; the phone listens through the microphone, so play it out loud), or **Upload the video** file (sound plus a dozen stills from across the clip). Gemini writes the transcript, the steps it teaches and a tip, and those feed the suggestions, prep sheets and Ask RANGE. Uploaded files stay on the device (not synced or backed up); **Free … MB** removes the file and keeps the transcript. Sound is read up to 5 minutes.
 - **Capture**: type or speak from anywhere with the + button, or press `N` on the laptop. One clear entry saves straight away with **Undo**. Several things at once ("450 lunch, gym 45 minutes, call the bank tomorrow"), or something RANGE isn't sure about, go to a short check screen first. Money lines become spends or money in, links can go to the skill library or a board, and a pasted M-Pesa text opens the M-Pesa check.
 - **Share to RANGE** (Android): once installed, RANGE shows up in the share sheet of Instagram, TikTok, Pinterest and YouTube. Pick the skill library, a board's moodboard, or a new board. If it doesn't show up after an update, remove RANGE from the home screen and install it again.
-- **Ask RANGE**: Gemini answers from your own records only. The names of people in your check-ins are swapped for "Person 1", "Person 2" before saved records are sent, and put back in the answer. (Renters and gear owners will join that list when bookings arrive.) A rule-based briefing still works offline.
+- **Ask RANGE**: Gemini answers from your own records only. The names of people in your check-ins are swapped for "Person 1", "Person 2" before saved records are sent, and put back in the answer. Voice notes and video sound are sent as recorded. (Renters and gear owners will join that list when bookings arrive.) A rule-based briefing still works offline.
 - **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
 - **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics, plus up to 8 of your own (any words: a team, a camera, a director), read from Google News.
 - **Review**: week, month and quarter, following the RANGE Kit review cadence: how the week went against your targets, then a few short questions. **Money in detail** folds out for days under the cap, where it went, habits, pots and tips worked out from your own numbers. "Draft with AI" gets the same numbers.
@@ -84,11 +84,11 @@ After that, changes sync on open, every minute while the app is open, and a few 
 
 They run from the same Supabase project as Sync, so set up Sync first.
 
-1. On the laptop: **Settings → Reminders → Copy the setup text**, then **Open the SQL editor**, paste it and click **Run**. It's the same text as [`supabase/reminders.sql`](supabase/reminders.sql), and running it again is safe.
+1. On the laptop: **Settings → Reminders → Copy the setup text**, then **Open the SQL editor**, paste it and click **Run**. The button takes [`supabase/reminders.sql`](supabase/reminders.sql) and fills in your RANGE link. Running it again is safe.
 2. Back in **Settings → Reminders**, tap **Turn on for this device**. Do the same on the phone, from the installed app.
 3. Tap **Send a test** and close RANGE. It should arrive within five minutes.
 
-The database checks every five minutes and sends each reminder once a day at most. Bill reminders go out at 10 AM the day before. The 8 AM and 8 PM ones are skipped if you've already planned or closed the day. Each device's push keys sit in your own project, readable only by you. If they arrive late on the Galaxy, set **Settings → Apps → Chrome → Battery** to **Unrestricted**.
+The database checks every five minutes and sends each reminder once a day at most, trying again if a send fails. Bill reminders go out at 10 AM the day before. The 8 AM and 8 PM ones are skipped if you've already planned or closed the day. Each device's push keys sit in your own project, readable only by you. If they arrive late on the Galaxy, set **Settings → Apps → Chrome → Battery** to **Unrestricted**.
 
 ## Keys (laptop)
 

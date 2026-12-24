@@ -30,7 +30,7 @@ export default function ReminderSettings() {
       {what}
       <p style={muted}>One setup, about a minute, best done on the laptop: copy the setup text, open your Supabase SQL editor, paste it and press Run. Then come back here.</p>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <button className="btn sm light" onClick={() => run(() => navigator.clipboard.writeText(setupSql), 'Copied. Now open the SQL editor, paste and press Run.')}>Copy the setup text</button>
+        <button className="btn sm light" onClick={() => run(() => navigator.clipboard.writeText(setupSql.replace('https://YOUR-RANGE-LINK', location.origin)), 'Copied. Now open the SQL editor, paste and press Run.')}>Copy the setup text</button>
         <a className="btn sm" href={sqlEditorUrl()} target="_blank" rel="noopener noreferrer">Open the SQL editor</a>
         <button className="btn sm ghost" disabled={busy} onClick={() => run(async () => {}, '')}>I’ve run it</button>
       </div>

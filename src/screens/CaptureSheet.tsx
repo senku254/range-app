@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { aiErrorText, transcribe } from '../ai'
-import { ENTRY_LABEL, entryNote, entryTitle, readCapture, readEntry, retype, saveEntries, TRAIN_LABEL, type Entry, type EntryType } from '../capture'
+import { ENTRY_LABEL, entryNote, entryTitle, readCapture, readEntry, retype, saveEntries, TRAIN_LABEL, type Entry, type EntryType, type Saved } from '../capture'
 import { db, type TrainKind } from '../db'
 import { findLinks } from '../embed'
 import { vibrate, ymd } from '../lib'
@@ -81,7 +81,9 @@ export default function CaptureSheet({ onClose, sort }: { onClose: () => void; s
     const rest = list.filter((e) => e !== income).map((e): Entry => e.type === 'INCOME' ? { ...e, type: 'NOTE', text: e.raw } : e)
     const old = sort ? await db.captures.get(sort.id) : undefined
     const blob = audio ?? old?.audio
-    const saved = await saveEntries(rest, blob ? { audio: blob, secs: audio ? secs : old?.durationSec ?? 0 } : undefined)
+    let saved: Saved
+    try { saved = await saveEntries(rest, blob ? { audio: blob, secs: audio ? secs : old?.durationSec ?? 0 } : undefined) }
+    catch { saving.current = false; setErr('That didn’t save, and nothing was kept. Your words are still here, so try again.'); return }
     if (sort && rest.length) await db.captures.delete(sort.id)
     // Saved before the words came back: they land on the note when they arrive.
     if (audio && busy && pending.current && saved.captureIds.length) pending.current.then(async (t) => {
@@ -95,7 +97,7 @@ export default function CaptureSheet({ onClose, sort }: { onClose: () => void; s
       const undo = async () => { await saved.undo(); if (old) await db.captures.put(old) }
       toast(rest.length > 1 ? `${word(rest.length)} things saved` : e.type === 'NOTE' ? 'Saved to the inbox' : e.type === 'IDEA' ? (e.spotlight ? 'Idea saved, and spotlit on Today' : 'Idea saved') : e.type === 'SAVE' ? 'Saved to the skill library' : e.type === 'TASK' ? `Task saved for ${entryNote(e).replace('Task for ', '')}` : `${entryTitle(e)}. Saved`, undo)
     }
-    if (income) openMoneyLog({ mode: 'income', amount: income.amount, note: income.text })
+    if (income) openMoneyLog({ mode: 'income', amount: income.amount, note: income.text, captureId: rest.length ? undefined : sort?.id })
   }
 
   const save = async () => {
@@ -136,6 +138,7 @@ export default function CaptureSheet({ onClose, sort }: { onClose: () => void; s
           ))}
         </div>
         {n > 1 && <button className="textbtn" style={{ alignSelf: 'flex-start' }} onClick={() => { const one = { ...readEntry(text), text: text.trim(), type: 'NOTE' as const, sure: false }; setEntries([one]); setOpen(one.id) }}>Keep it as one thing</button>}
+        {err && <div role="alert" style={{ color: '#FF9A52', fontSize: 15 }}>{err}</div>}
         <div className="row" style={{ gap: 12, marginTop: 'auto', position: 'sticky', bottom: 0, background: '#121214', paddingTop: 8 }}>
           {!sort && <button className="btn lg" style={{ flex: '0 0 auto', padding: '0 16px', fontSize: 15 }} onClick={() => { setEntries(null); setOpen(null) }}>Edit words</button>}
           <button className="btn primary lg cut stamp" style={{ flex: '1 1 0', minWidth: 0, padding: '0 10px', fontSize: 16 }} disabled={!!missing} onClick={() => commit(entries)}>{n === 1 ? 'Save it' : n === 2 ? 'Save both' : `Save all ${word(n).toLowerCase()}`}</button>

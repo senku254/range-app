@@ -1,5 +1,5 @@
-import { db, type CaptureType, type TrainKind } from './db'
-import { findLinks } from './embed'
+import { db, setKV, type CaptureType, type TrainKind } from './db'
+import { findLinks, parseEmbed } from './embed'
 import { createIdea, deleteIdea, ideaFromText } from './ideas'
 import { addDays, kes, ymd } from './lib'
 import { daysBetween, parseYmd } from './life'
@@ -115,7 +115,13 @@ const stands = (t: string, today: string) => {
 export function readCapture(text: string, today = ymd()): Entry[] {
   const all = text.trim()
   if (!all) return []
-  if (findLinks(all).length || IDEA_STRONG.test(all.split('\n')[0])) return [readEntry(all, today)]
+  if (IDEA_STRONG.test(all.split('\n')[0])) return [readEntry(all, today)]
+  if (findLinks(all).length) {
+    // Words around a link are a note about it, unless a line is clearly something else.
+    const lines = all.split(/\n+/), own = lines.filter((l) => !findLinks(l).length && stands(l, today))
+    const about = lines.filter((l) => !own.includes(l)).join('\n')
+    return [about, ...own].map((t) => readEntry(t, today))
+  }
   const bits = all.split(/(\n+|;\s*|,\s+(?:and |then )?|\s+(?:and then|then|and|also|plus)\s+|\.\s+(?=\S))/i)
   const out = [bits[0]]
   for (let i = 1; i < bits.length; i += 2) {
@@ -177,17 +183,18 @@ export async function saveEntries(entries: Entry[], voice?: { audio: Blob; secs:
     undo.push(() => db.captures.delete(id))
     return id
   }
-  for (const e of entries) {
+  const undoAll = async () => { for (const u of undo.splice(0).reverse()) await u() }
+  const one = async (e: Entry) => {
     if (e.type === 'TASK') {
       await keep(e, 'Tasks')
       const id = await db.tasks.add({ title: e.text, tag: 'TASK', date: e.date, done: false, createdAt: Date.now() })
       undo.push(() => db.tasks.delete(id))
     } else if (e.type === 'MONEY') {
       await keep(e, 'Money')
-      const category = guessCategory(e.text, await getPayeeCats())
+      const cats = await getPayeeCats(), category = guessCategory(e.text, cats)
       const id = await db.money.add({ kind: 'spent', amount: e.amount, note: e.text, payee: e.text || undefined, category, date: e.date > ymd() ? ymd() : e.date, createdAt: Date.now() })
       await rememberPayee(e.text, category)
-      undo.push(() => db.money.delete(id))
+      undo.push(() => db.money.delete(id), () => setKV('payeeCats', cats))
     } else if (e.type === 'TRAINING') {
       await keep(e, 'Training')
       const id = await db.training.add({ date: e.date > ymd() ? ymd() : e.date, kind: e.train, minutes: e.minutes, effort: 3, note: '', createdAt: Date.now() })
@@ -203,12 +210,13 @@ export async function saveEntries(entries: Entry[], voice?: { audio: Blob; secs:
       await keep(e, 'Skill library')
       const links = findLinks(e.text), note = links.reduce((t, l) => t.replace(l, ''), e.text).trim()
       for (const l of links) {
-        const started = Date.now()
+        const url = parseEmbed(l)?.url, before = await db.saves.filter((s) => s.url === url).first()
         const id = await saveLink(l, note)
-        const row = id ? await db.saves.get(id) : undefined
-        if (id && row && row.createdAt >= started) undo.push(() => db.saves.delete(id))
+        if (id) undo.push(() => before ? db.saves.update(id, { note: before.note }) : db.saves.delete(id))
       }
     } else if (e.type === 'NOTE') await keep(e)
   }
-  return { captureIds, undo: async () => { for (const u of undo.reverse()) await u() } }
+  // All or nothing: if one can't be saved, the ones before it are taken back so you can try again.
+  try { for (const e of entries) await one(e) } catch (err) { await undoAll().catch(() => {}); throw err }
+  return { captureIds, undo: undoAll }
 }

@@ -86,10 +86,12 @@ export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'):
   return names.show(out) || 'No answer came back.'
 }
 
-/** For prompts built from saved ideas: the same name swap as Ask RANGE. */
-async function askWithoutNames(text: string, system: string) {
-  const names = await nameShield()
-  return names.show(await gemini([{ text: names.hide(text) }], system))
+/** For prompts built from saved ideas and links: the same name swap as Ask RANGE. Sound and stills go as they are. */
+async function askWithoutNames(text: string, system?: string, more: Part[] = []) {
+  const names = await nameShield(), sent = names.hide(text)
+  const out = await gemini([{ text: sent }, ...more], system)
+  // Only when something was swapped, so a "person 1" in someone's own words stays as it is.
+  return sent === text ? out : names.show(out)
 }
 
 const SHOTS = `You are a director of photography planning a shoot for a Nairobi filmmaker and designer.
@@ -106,12 +108,12 @@ export async function draftShots(title: string, brief: string, refs: string[], e
 /** Skill tags and a one-line takeaway for a saved tutorial or reference. */
 export async function classifySave(title: string, note: string, url: string): Promise<{ skills: string[]; tip: string }> {
   const { SKILLS } = await import('./skills')
-  const out = await gemini([{ text: `A filmmaker and designer saved this link to learn from.
+  const out = await askWithoutNames(`A filmmaker and designer saved this link to learn from.
 LINK: ${url}
 PLATFORM TITLE: ${title || '(none)'}
 THEIR NOTE: ${note || '(none)'}
 Skills to choose from (ids): ${SKILLS.map((s) => `${s.id} = ${s.label}`).join('; ')}.
-Return JSON only: {"skills": [1 to 3 ids that fit], "tip": "one short line, under 90 characters, on what to take from it or practise, in plain words; empty if you can't tell"}` }])
+Return JSON only: {"skills": [1 to 3 ids that fit], "tip": "one short line, under 90 characters, on what to take from it or practise, in plain words; empty if you can't tell"}`)
   const j = JSON.parse(out.replace(/^```(?:json)?|```$/gm, '').trim()) as { skills?: unknown; tip?: unknown }
   const ids = new Set(SKILLS.map((s) => s.id))
   return {
@@ -160,13 +162,13 @@ export async function learnFromMedia(o: { audio?: Blob; frames?: string[]; title
   const about = o.audio
     ? o.truncatedAt ? `\n(The sound is the first ${Math.round(o.truncatedAt / 60)} minutes only.)` : ''
     : `\n(There's no sound with this one, only the stills: write "(no speech)" under TRANSCRIPT and take the lesson from what's on screen.)`
-  const parts: Part[] = [{ text: `${prompt}\n\nTITLE: ${o.title || '(none)'}\nTHEIR NOTE: ${o.note || '(none)'}${about}` }]
+  const text = `${prompt}\n\nTITLE: ${o.title || '(none)'}\nTHEIR NOTE: ${o.note || '(none)'}${about}`, parts: Part[] = []
   if (o.audio) {
     if (o.audio.size > 18 * 1024 * 1024) throw new Error('TOO_LONG')
     parts.push({ inlineData: { mimeType: (o.audio.type || 'audio/webm').split(';')[0], data: await toBase64(o.audio) } })
   }
   for (const f of o.frames ?? []) parts.push({ inlineData: { mimeType: 'image/jpeg', data: f } })
-  return parseLearned(await gemini(parts), SKILLS.map((s) => s.id))
+  return parseLearned(await askWithoutNames(text, undefined, parts), SKILLS.map((s) => s.id))
 }
 
 /** Splits the model's four-part answer. Exported for tests. */

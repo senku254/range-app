@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV, type Idea, type IdeaItem } from '../db'
 import { kes, ymd } from '../lib'
-import { closeDue, dayList, settleFocus } from '../day'
+import { closeDue, dayList, focusGone, settleFocus } from '../day'
 import { dueText } from '../life'
 import { eventTime, eventsOn, refreshCalendar, type CalCache } from '../online'
 import { DEFAULT_PLAN, envTone, envelope, getFuliza, getPlan, inPaydayWindow } from '../money'
@@ -21,7 +21,9 @@ export default function Today() {
   const now = useNow(30000)
   const today = ymd(now)
   const close = useLiveQuery(() => closeDue(now), [now.getHours(), today])
+  const gone = useLiveQuery(() => focusGone(), [])
   useEffect(() => { settleFocus(today); refreshCalendar() }, [today])
+  useEffect(() => { if (gone) settleFocus(today) }, [gone, today])
 
   return (
     <div className="day-page">
