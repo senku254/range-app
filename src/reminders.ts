@@ -48,7 +48,7 @@ async function subscribe(id: string) {
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pub })
   const { error } = await c.from(TABLE).upsert({
     id, endpoint: sub.endpoint, p256dh: b64url(sub.getKey('p256dh')!), auth: b64url(sub.getKey('auth')!),
-    vapid_public: b64url(pub), vapid_private: jwk.d!, relay: location.origin,
+    vapid_public: b64url(pub), vapid_private: jwk.d!,
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Nairobi',
     device: /android/i.test(navigator.userAgent) ? 'Phone' : 'Laptop', updated_at: new Date().toISOString(),
   })

@@ -11,7 +11,7 @@ import { Sheet } from '../ui/sheet'
 import { toast } from '../ui/toast'
 
 export type LogMode = 'spend' | 'income' | 'move' | 'mpesa'
-export interface LogInit { mode?: LogMode; text?: string; amount?: number; note?: string; category?: Category; big?: boolean; potId?: string }
+export interface LogInit { mode?: LogMode; text?: string; amount?: number; note?: string; category?: Category; big?: boolean; potId?: string; captureId?: number }
 
 /** Opens the money sheet from anywhere: Today, Money, the share sheet. */
 export const openMoneyLog = (init: LogInit = {}) => dispatchEvent(new CustomEvent<LogInit>('range:money-log', { detail: init }))
@@ -139,6 +139,8 @@ function IncomeForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
     const createdAt = Date.now()
     await db.money.add({ kind: 'earned', amount: n, note: note.trim() || SOURCES.find(([k]) => k === source)![1], source, date, createdAt })
     if (route) for (const m of moves) if (m.amount) await db.money.add({ kind: 'saved', amount: m.amount, goalId: m.goalId, note: m.why, date, createdAt })
+    // It came from an inbox note, which is sorted now that the money is logged.
+    if (init.captureId) await db.captures.update(init.captureId, { filed: true, filedTo: 'Money' })
     vibrate([30, 40, 30]); onDone()
     if (source === 'salary') location.hash = '#/money/plan'
   }

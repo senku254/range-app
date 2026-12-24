@@ -39,7 +39,7 @@ export async function nextKitFocus(skip?: number): Promise<Focus | undefined> {
 /** What the one thing should be today: what you picked last night, what's still open, or the next RANGE Kit step. */
 export async function suggestFocus(today = ymd()): Promise<Focus> {
   const picked = await getKV<(Focus & { date: string }) | null>('focusNext', null)
-  if (picked && picked.date <= today && picked.title) return { title: picked.title, tag: picked.tag, ref: picked.ref }
+  if (picked && picked.date <= today && picked.title && !(await refDone(picked.ref))) return { title: picked.title, tag: picked.tag, ref: picked.ref }
   const now = await getKV<Focus>('focus', NO_FOCUS)
   if (now.title && !(await refDone(now.ref))) return now
   return (await nextKitFocus()) ?? NO_FOCUS
@@ -53,6 +53,12 @@ async function refDone(ref?: Ref) {
   if (ref.kind === 'errand') return (await db.errands.get(ref.id))?.done ?? true
   if (ref.kind === 'job') return ((await db.jobs.get(ref.id))?.stage ?? 4) >= 4
   return ((await db.ideas.get(ref.id))?.status ?? 'done') === 'done'
+}
+
+/** True when the one thing was ticked off or deleted on another screen. A running timer is left alone. */
+export async function focusGone() {
+  const [f, run] = await Promise.all([getKV<Focus>('focus', NO_FOCUS), getKV<FocusRun | null>('focusRun', null)])
+  return !run && !!f.title && refDone(f.ref)
 }
 
 export async function setFocus(f: Focus) {
