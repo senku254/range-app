@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Errand, type Job, type Task } from '../db'
+import { db, getKitOn, type Errand, type Job, type Task } from '../db'
 import { ymd } from '../lib'
 import { dayList, tickItem, type DayItem } from '../day'
 import { dueText } from '../life'
@@ -8,14 +8,14 @@ import { Check, Icon } from '../ui/bits'
 import { ItemRow, LineHead } from '../ui/day'
 import { toast } from '../ui/toast'
 
-/** Everything open in one place: today, what's coming, errands with no date, RANGE Kit steps and jobs. */
+/** Everything open in one place: today, what's coming, errands with no date, jobs, and RANGE Kit steps when it's on. */
 export default function Tasks() {
   const today = ymd()
   const list = useLiveQuery(() => dayList(today), [today])
   const tasks = useLiveQuery(() => db.tasks.filter((t) => !t.done).sortBy('date'), [])
   const errands = useLiveQuery(() => db.errands.filter((e) => !e.done).toArray(), [])
   const jobs = useLiveQuery(() => db.jobs.filter((j) => j.stage < 4).toArray(), [])
-  const kit = useLiveQuery(() => db.ventureTasks.orderBy('order').filter((t) => !t.done).toArray(), [])
+  const kit = useLiveQuery(async () => (await getKitOn()) ? db.ventureTasks.orderBy('order').filter((t) => !t.done).toArray() : [], [])
   if (!list || !tasks || !errands || !jobs || !kit) return null
 
   const rows = [...tasks.map((r) => ({ kind: 'task' as const, r, due: r.date })), ...errands.map((r) => ({ kind: 'errand' as const, r, due: r.due }))]

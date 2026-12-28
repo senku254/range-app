@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, getKV, setKV, KIT_PATH } from '../db'
+import { db, getKitOn, getKV, setKV, KIT_PATH } from '../db'
 import { addDays, kes, monthName, ymd } from '../lib'
 import { askRange, aiErrorText } from '../ai'
-import { DEFAULT_PLAN, getPlan, isEveryday, periodMoney, periodMoneyFacts, potBalance, potStatus, potTarget, type PeriodMoney } from '../money'
+import { currentGoal, DEFAULT_PLAN, getPlan, goalToSave, isEveryday, periodMoney, periodMoneyFacts, potBalance, potStatus, potTarget, type PeriodMoney } from '../money'
 import { countedDays, setFocus } from '../day'
 import { parseYmd } from '../life'
 import { Icon, Seg } from '../ui/bits'
@@ -13,22 +13,24 @@ import { MonthGoal, WeekTargetsView } from '../ui/day'
 type Period = 'week' | 'month' | 'quarter'
 
 type Prompt = [key: string, question: string]
-// Follows the RANGE Kit plan's review rhythm. `past` holds questions that were dropped to keep this short:
+const KPIS: Prompt = ['kpis', 'Community, bookings and savings: on plan or behind?']
+const GATES: Prompt = ['gates', 'Which gates are closer, which are stalled?']
+// The kit questions only show while RANGE Kit is on. `past` holds questions that were dropped to keep this short:
 // they only show for a period where you already answered them.
-const CADENCE: Record<Period, { sub: string; prompts: Prompt[]; past: Prompt[] }> = {
+const cadence = (kitOn: boolean): Record<Period, { sub: string; prompts: Prompt[]; past: Prompt[] }> => ({
   week: {
     sub: 'Five minutes: what moved, and next week’s one thing.',
     prompts: [['moved', 'What moved forward?'], ['next', 'Next week’s one thing']], past: [['stuck', 'What got stuck, and why?']],
   },
   month: {
     sub: 'The plan, the savings and one goal for next month.',
-    prompts: [['kpis', 'Community, bookings and savings: on plan or behind?'], ['next', 'Next month’s goal']], past: [['stock', 'Stock-outs or gear you had to turn down']],
+    prompts: [kitOn ? KPIS : ['goals', 'Goals and spending: on plan or behind?'], ['next', 'Next month’s goal']], past: [['stock', 'Stock-outs or gear you had to turn down'], ...(kitOn ? [] : [KPIS])],
   },
   quarter: {
-    sub: 'The gates, and what to buy next.',
-    prompts: [['gates', 'Which gates are closer, which are stalled?'], ['buy', 'Buying list for next quarter']], past: [['pricing', 'Pricing: anything to change?']],
+    sub: kitOn ? 'The gates, and what to buy next.' : 'What moved, and what to buy next.',
+    prompts: [kitOn ? GATES : ['progress', 'Which goals moved, which stalled?'], ['buy', 'Buying list for next quarter']], past: [['pricing', 'Pricing: anything to change?'], ...(kitOn ? [] : [GATES])],
   },
-}
+})
 
 function range(period: Period, offset: number, now = new Date()) {
   if (period === 'week') {
@@ -50,7 +52,7 @@ function range(period: Period, offset: number, now = new Date()) {
 }
 
 async function stats(from: string, to: string, startMs: number, endMs: number, prev: { from: string; to: string }, word: string) {
-  const [court, focus, tasks, training, money, jobs, gates, vt, allMoney, pots, bills, counted] = await Promise.all([
+  const [court, focus, tasks, training, money, jobs, gates, vt, allMoney, pots, bills, counted, kitOn, board] = await Promise.all([
     db.court.where('date').between(from, to, true, true).toArray(),
     db.focus.where('startedAt').between(startMs, endMs, true, true).toArray(),
     db.tasks.where('date').between(from, to, true, true).toArray(),
@@ -63,6 +65,7 @@ async function stats(from: string, to: string, startMs: number, endMs: number, p
     db.goals.orderBy('order').toArray(),
     db.bills.toArray(),
     countedDays(startMs, endMs),
+    getKitOn(), db.board.toArray(),
   ])
   const sum = (k: string) => money.filter((m) => m.kind === k).reduce((a, b) => a + b.amount, 0)
   const cap = (await getPlan())?.dailyCap ?? DEFAULT_PLAN.dailyCap
@@ -70,6 +73,8 @@ async function stats(from: string, to: string, startMs: number, endMs: number, p
   const pm = periodMoney(allMoney, { from, to, prevFrom: prev.from, prevTo: prev.to, cap, word })
   const kit = pots.find((p) => p.id === 'kit')
   const kitPace = kit ? `KES ${kes(potBalance(allMoney, 'kit'))} of ${kes(potTarget(kit, bills, cap) ?? 0)}. ${potStatus(kit, potBalance(allMoney, 'kit'), potTarget(kit, bills, cap)).text}` : 'No kit fund pot.'
+  const goal = currentGoal(pots, allMoney, board), toSave = goal ? goalToSave(goal, board) : null
+  const goalPace = kitOn ? `Kit fund: ${kitPace}` : goal ? `${goal.name}: KES ${kes(potBalance(allMoney, goal.id))}${toSave ? ` of ${kes(toSave)}` : ' so far'}.` : 'No goal set.'
   const potNames = Object.fromEntries(pots.map((p) => [p.id, p.name]))
   const days = Math.round((parseYmd(to).getTime() - parseYmd(from).getTime()) / 86400000) + 1
   // Days so far, so a week that's still running isn't marked down for days that haven't happened.
@@ -88,7 +93,7 @@ async function stats(from: string, to: string, startMs: number, endMs: number, p
     jobsOpen: jobs.filter((j) => j.stage < 4).length,
     gates,
     next90: { done: vt.filter((t) => t.done).length, total: vt.length },
-    pm, kitPace, potNames,
+    pm, goalPace, potNames, kitOn,
   }
 }
 
@@ -105,12 +110,13 @@ export default function Review() {
   const [ai, setAi] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   useEffect(() => { setDraft(notes ?? {}); setSaved(false); setAi('') }, [notes, r.key])
-  const c = CADENCE[period]
+  const kitOn = useLiveQuery(() => getKitOn(), []) ?? false
+  const c = cadence(kitOn)[period]
 
   const save = async () => {
     await setKV(`review:${r.key}`, { ...draft, savedOn: draft.savedOn || ymd() })
     // The forward-looking answer becomes the next focus or lock, so the review feeds Today.
-    if (period === 'week' && draft.next?.trim()) await setFocus({ title: draft.next.trim(), tag: 'VENTURE' })
+    if (period === 'week' && draft.next?.trim()) await setFocus({ title: draft.next.trim(), tag: 'TASK' })
     if (period === 'month' && draft.next?.trim()) await setKV('monthlyLock', draft.next.trim())
     setSaved(true)
   }
@@ -118,8 +124,8 @@ export default function Review() {
     if (!s) return
     setAiBusy(true); setAi('')
     try {
-      const facts = `Period ${r.label}. Court ${s.courtWent} of ${s.soFar} days. Other training ${s.training} sessions. Days that counted (10+ minutes on the one thing, or it got finished) ${s.counted} of ${s.soFar}. Focus ${s.focusCount} blocks, ${s.focusMin} min. Tasks ${s.tasksDone}/${s.tasksTotal} done. Moved to pots KES ${kes(s.saved)}, spent ${kes(s.spent)} (everyday ${kes(s.everyday)} against a ${kes(s.capTotal)} cap), earned ${kes(s.earned)}. Jobs open ${s.jobsOpen}.`
-      const money = period === 'quarter' ? '' : ` ${periodMoneyFacts(s.pm, (id) => s.potNames[id] ?? id, s.kitPace, period)}`
+      const facts = `Period ${r.label}. Court ${s.courtWent} of ${s.soFar} days. Other training ${s.training} sessions. Days that counted (10+ minutes on the one thing, or it got finished) ${s.counted} of ${s.soFar}. Focus ${s.focusCount} blocks, ${s.focusMin} min. Tasks ${s.tasksDone}/${s.tasksTotal} done. Moved to goals KES ${kes(s.saved)}, spent ${kes(s.spent)} (everyday ${kes(s.everyday)} against a ${kes(s.capTotal)} cap), earned ${kes(s.earned)}. Jobs open ${s.jobsOpen}.`
+      const money = period === 'quarter' ? '' : ` ${periodMoneyFacts(s.pm, (id) => s.potNames[id] ?? id, s.goalPace, period)}`
       const ask = period === 'quarter'
         ? `Write my ${period} review in 4 short lines: what went well, what slipped, one pattern you notice, and one concrete thing for next ${period}.`
         : `Write my ${period} review in 5 short lines: what went well, what slipped, one pattern you notice, one money tip for next ${period} drawn from the money numbers (name the habit and roughly what changing it saves in KES), and one concrete thing for next ${period}.`
@@ -127,7 +133,7 @@ export default function Review() {
     } catch (e) { setAi(aiErrorText(e)) } finally { setAiBusy(false) }
   }
 
-  const planMonth = period === 'month' && r.start.getFullYear() === 2027 ? KIT_PATH[r.start.getMonth()] - (r.start.getMonth() ? KIT_PATH[r.start.getMonth() - 1] : 0) : null
+  const planMonth = kitOn && period === 'month' && r.start.getFullYear() === 2027 ? KIT_PATH[r.start.getMonth()] - (r.start.getMonth() ? KIT_PATH[r.start.getMonth() - 1] : 0) : null
 
   return (
     <>
@@ -155,7 +161,7 @@ export default function Review() {
           {period === 'week' && offset === 0 && <div className="c5"><WeekTargetsView /></div>}
           {period === 'month' && offset === 0 && <Section className="c12" title="This month’s goal"><MonthGoal /></Section>}
 
-          {s && period !== 'week' && (
+          {s && s.kitOn && period !== 'week' && (
             <Section className="c5" label={`${s.next90.done} of ${s.next90.total} steps done`} title="RANGE Kit gates">
               <div className="card">
                 {s.gates.map((g, i) => (
@@ -188,7 +194,7 @@ export default function Review() {
           {s && period !== 'quarter' && (
             <details className="c12 fold">
               <summary>Money in detail<span className="small">Where it went, habits and tips</span></summary>
-              <div className="grid-12"><MoneyReview pm={s.pm} kitPace={s.kitPace} names={s.potNames} word={period} /></div>
+              <div className="grid-12"><MoneyReview pm={s.pm} goalPace={s.goalPace} names={s.potNames} word={period} /></div>
             </details>
           )}
         </div>
@@ -201,8 +207,8 @@ const Line = ({ label, value, note, hot }: { label: string; value: string; note?
   <div className="item"><span className="t">{label}{note && <span className="small" style={{ display: 'block' }}>{note}</span>}</span><span className="num" style={{ fontWeight: 700, color: hot ? '#FF9A52' : undefined }}>{value}</span></div>
 )
 
-/** The money side of the week or month: where it went against last time, habits, pots, kit fund pace and tips. */
-function MoneyReview({ pm, kitPace, names, word }: { pm: PeriodMoney; kitPace: string; names: Record<string, string>; word: Period }) {
+/** The money side of the week or month: where it went against last time, habits, goals and tips. */
+function MoneyReview({ pm, goalPace, names, word }: { pm: PeriodMoney; goalPace: string; names: Record<string, string>; word: Period }) {
   const into = pm.intoPots.reduce((a, b) => a + b.amount, 0)
   const top = pm.cats.slice(0, 7)
   const max = Math.max(1, ...top.map((c) => Math.max(c.amount, c.prev)))
@@ -240,8 +246,8 @@ function MoneyReview({ pm, kitPace, names, word }: { pm: PeriodMoney; kitPace: s
             <div key={h.key} className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>{h.key} <span className="small">× {h.n}</span></span>{h.extra > 0 && <span className="small" style={{ color: 'var(--orange)' }}>KES {kes(h.extra)} more than the cheaper option</span>}</span><span className="mono">{kes(h.total)}</span></div>
           ))}
           {pm.fees > 0 && <div className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>Fees</span>{pm.fulizaFees > 0 && <span className="small">KES {kes(pm.fulizaFees)} of it Fuliza</span>}</span><span className="mono">{kes(pm.fees)}</span></div>}
-          <div className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>Into pots</span><span className="small">{pm.intoPots.length ? pm.intoPots.map((p) => `${names[p.goalId] ?? p.goalId} ${kes(p.amount)}`).join(' · ') : 'Nothing moved yet'}{pm.sweep ? ` · Sunday sweep ${kes(pm.sweep)}` : ''}</span></span><span className="mono">{kes(into)}</span></div>
-          <div className="kv" style={{ display: 'block' }}><div style={{ fontSize: 16 }}>Kit fund</div><div className="small" style={{ marginTop: 2 }}>{kitPace}</div></div>
+          <div className="kv"><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16 }}>Into goals</span><span className="small">{pm.intoPots.length ? pm.intoPots.map((p) => `${names[p.goalId] ?? p.goalId} ${kes(p.amount)}`).join(' · ') : 'Nothing moved yet'}{pm.sweep ? ` · Sunday leftovers ${kes(pm.sweep)}` : ''}</span></span><span className="mono">{kes(into)}</span></div>
+          <div className="kv" style={{ display: 'block' }}><div style={{ fontSize: 16 }}>Current goal</div><div className="small" style={{ marginTop: 2 }}>{goalPace}</div></div>
         </div>
       </Section>
 

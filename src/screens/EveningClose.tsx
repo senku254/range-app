@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV, setKV } from '../db'
 import { addDays, kes, vibrate, ymd } from '../lib'
-import { dayDone, markClose, nextKitFocus, NO_FOCUS, type Focus } from '../day'
+import { dayDone, markClose, nextFocus, NO_FOCUS, type Focus } from '../day'
 import { DEFAULT_PRESETS, getPresets } from '../money'
 import { FullHead, LineHead, SwapSheet, WeekTargetsView } from '../ui/day'
 import { toast } from '../ui/toast'
@@ -14,10 +14,10 @@ export default function EveningClose({ onDone }: { onDone: () => void }) {
   const done = useLiveQuery(() => dayDone(now), [now])
   const court = useLiveQuery(async () => (await db.court.get(today)) ?? null, [today])
   const presets = useLiveQuery(() => getPresets(), [])
-  // Tomorrow starts from what's still open, or the next RANGE Kit step.
+  // Tomorrow starts from what's still open, or the next suggestion.
   const suggested = useLiveQuery(async () => {
     const f = await getKV<Focus>('focus', NO_FOCUS)
-    return f.title ? f : (await nextKitFocus()) ?? NO_FOCUS
+    return f.title ? f : (await nextFocus()) ?? NO_FOCUS
   }, [])
   const [picked, setPicked] = useState<Focus | null>(null)
   const [swap, setSwap] = useState(false)

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { askRange, aiErrorText } from '../ai'
 import { Icon } from '../ui/bits'
 
-const SUGGEST = ['What’s my next step on RANGE Kit?', 'How much have I saved toward the kit?', 'What’s due this week?', 'How has my training and sleep been?']
+const SUGGEST = ['What’s due this week?', 'How far is my current goal?', 'Where did my money go this month?', 'How has my training and sleep been?']
 
 export default function AskPanel({ full = false }: { full?: boolean }) {
   const [q, setQ] = useState('')
@@ -31,7 +31,7 @@ export default function AskPanel({ full = false }: { full?: boolean }) {
       <form onSubmit={(e) => { e.preventDefault(); ask(q) }} className="stack" style={{ gap: 8 }}>
         <label className="label" htmlFor="ask">Ask anything</label>
         <div className="row" style={{ gap: 8 }}>
-          <input id="ask" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="How many brokered days this month?" />
+          <input id="ask" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="How much did I spend on food this month?" />
           <button className="btn light" aria-label="Ask" style={{ width: 52, padding: 0, flexShrink: 0 }}><Icon name="arrow" color="#0B0B0C" /></button>
         </div>
       </form>

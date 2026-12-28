@@ -1,4 +1,4 @@
-import { db, getKV, setKV, type Errand, type Job, type Tag, type Task } from './db'
+import { db, getKitOn, getKV, setKV, type Errand, type Job, type Tag, type Task } from './db'
 import { addDays, kes, ymd } from './lib'
 import { daysBetween, dueText, parseYmd, weekDays } from './life'
 import { DEFAULT_PLAN, envelope, getPlan } from './money'
@@ -7,7 +7,7 @@ import { words } from './skills'
 
 /*
   The day: the one thing, one task list, the morning plan, the evening close and the weekly targets.
-  Tasks, errands, job deadlines and RANGE Kit steps stay in their own tables. Here they read as one list,
+  Tasks, errands, job deadlines and RANGE Kit steps (while that's switched on) stay in their own tables. Here they read as one list,
   and ticking a line ticks the record it came from.
 */
 
@@ -23,26 +23,36 @@ export const CLOSE_HOUR = 20
 
 export type RefKind = 'kit' | 'task' | 'errand' | 'job' | 'idea'
 export interface Ref { kind: RefKind; id: number }
-export interface Focus { title: string; tag: Tag; ref?: Ref }
+/** `auto` = the day RANGE suggested it. A suggestion is looked at again the next day; your own pick stays until it's done. */
+export interface Focus { title: string; tag: Tag; ref?: Ref; auto?: string }
 export interface FocusDone { title: string; at: number; ventureTaskId?: number; ref?: Ref; prevFocus?: Focus }
 export interface FocusRun { startedAt: number; minutes: number; pausedLeft?: number }
-export const NO_FOCUS: Focus = { title: '', tag: 'VENTURE' }
+export const NO_FOCUS: Focus = { title: '', tag: 'TASK' }
 
-const openKitSteps = () => db.ventureTasks.orderBy('order').filter((t) => !t.done).toArray()
+/** Open RANGE Kit steps, or none while it's on hold. */
+const openKitSteps = async () => await getKitOn() ? db.ventureTasks.orderBy('order').filter((t) => !t.done).toArray() : []
 
-/** The next open RANGE Kit step, as a one thing. */
-export async function nextKitFocus(skip?: number): Promise<Focus | undefined> {
-  const t = (await openKitSteps()).find((x) => x.id !== skip)
-  return t && { title: t.title, tag: 'VENTURE', ref: { kind: 'kit', id: t.id! } }
+/** What to suggest next: the nearest job deadline, then a task due today, then an idea you're working on (then RANGE Kit, when it's on). */
+export async function nextFocus(today = ymd(), skip?: Ref): Promise<Focus | undefined> {
+  const free = (kind: RefKind) => (r: { id?: number }) => !(skip?.kind === kind && skip.id === r.id)
+  const as = (kind: RefKind, tag: Tag, r?: { id?: number; title: string }): Focus | undefined => r && { title: r.title, tag, ref: { kind, id: r.id! }, auto: today }
+  const jobs = await db.jobs.filter((j) => j.stage < 4 && !!j.due).sortBy('due')
+  const job = as('job', 'CLIENT', jobs.find(free('job')))
+  if (job) return job
+  const tasks = (await db.tasks.filter((t) => !t.done && t.date <= today).toArray()).sort((a, b) => b.date.localeCompare(a.date) || a.createdAt - b.createdAt)
+  const task = as('task', 'TASK', tasks.find(free('task')))
+  if (task) return task
+  const ideas = (await db.ideas.filter((i) => i.status !== 'done' && (i.spotlight || i.status !== 'spark')).toArray()).sort((a, b) => Number(b.spotlight) - Number(a.spotlight) || b.createdAt - a.createdAt)
+  return as('idea', 'STUDIO', ideas.find(free('idea'))) ?? as('kit', 'VENTURE', (await openKitSteps()).find(free('kit')))
 }
 
-/** What the one thing should be today: what you picked last night, what's still open, or the next RANGE Kit step. */
+/** What the one thing should be today: what you picked last night, your own pick that's still open, or the next suggestion. */
 export async function suggestFocus(today = ymd()): Promise<Focus> {
   const picked = await getKV<(Focus & { date: string }) | null>('focusNext', null)
   if (picked && picked.date <= today && picked.title && !(await refDone(picked.ref))) return { title: picked.title, tag: picked.tag, ref: picked.ref }
   const now = await getKV<Focus>('focus', NO_FOCUS)
-  if (now.title && !(await refDone(now.ref))) return now
-  return (await nextKitFocus()) ?? NO_FOCUS
+  if (now.title && (!now.auto || now.auto === today) && !(await refDone(now.ref))) return now
+  return (await nextFocus(today)) ?? NO_FOCUS
 }
 
 /** True when the record behind a one thing was finished or deleted somewhere else. */
@@ -68,12 +78,13 @@ export async function setFocus(f: Focus) {
 
 /** Puts last night's pick (or the next step) in place, so the card is never empty while there's something to do. */
 export async function settleFocus(today = ymd()) {
+  if (await getKV<FocusRun | null>('focusRun', null)) return
   const now = await getKV<Focus>('focus', NO_FOCUS)
   const f = await suggestFocus(today)
-  if (f.title && (f.title !== now.title || f.ref?.id !== now.ref?.id)) await setFocus(f)
+  if (f.title ? f.title !== now.title || f.ref?.id !== now.ref?.id || f.auto !== now.auto : now.title) await setFocus(f)
 }
 
-/** One-tap choices for the one thing: RANGE Kit steps, today's tasks, open jobs and live ideas. */
+/** One-tap choices for the one thing: open jobs, today's tasks, live ideas, and RANGE Kit steps when it's on. */
 export async function focusOptions(today = ymd()): Promise<{ group: string; items: Focus[] }[]> {
   const [kit, tasks, jobs, ideas] = await Promise.all([
     openKitSteps(),
@@ -82,10 +93,10 @@ export async function focusOptions(today = ymd()): Promise<{ group: string; item
     db.ideas.filter((i) => i.status !== 'done').toArray(),
   ])
   return [
-    { group: 'RANGE Kit', items: kit.slice(0, 3).map((t) => ({ title: t.title, tag: 'VENTURE' as Tag, ref: { kind: 'kit' as const, id: t.id! } })) },
     { group: 'Jobs', items: jobs.sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, 4).map((j) => ({ title: j.title, tag: 'CLIENT' as Tag, ref: { kind: 'job' as const, id: j.id! } })) },
     { group: 'Ideas', items: ideas.sort((a, b) => Number(b.spotlight) - Number(a.spotlight) || b.createdAt - a.createdAt).slice(0, 4).map((i) => ({ title: i.title, tag: 'STUDIO' as Tag, ref: { kind: 'idea' as const, id: i.id! } })) },
     { group: 'Today’s tasks', items: tasks.slice(0, 5).map((t) => ({ title: t.title, tag: t.tag, ref: { kind: 'task' as const, id: t.id! } })) },
+    { group: 'RANGE Kit', items: kit.slice(0, 3).map((t) => ({ title: t.title, tag: 'VENTURE' as Tag, ref: { kind: 'kit' as const, id: t.id! } })) },
   ].filter((g) => g.items.length)
 }
 
@@ -102,7 +113,7 @@ async function setRefDone(ref: Ref, done: boolean) {
 
 /**
  * The one thing is finished: tick the record behind it (or the RANGE Kit step it matches by name),
- * log it, and line up the next RANGE Kit step. Returns what changed, for Undo.
+ * log it, and line up the next suggestion. Returns what changed, for Undo.
  */
 export async function finishFocus(focus: Focus): Promise<FocusDone> {
   let ref = focus.ref
@@ -116,7 +127,7 @@ export async function finishFocus(focus: Focus): Promise<FocusDone> {
   if (ref && ref.kind !== 'idea') await setRefDone(ref, true)
   const entry: FocusDone = { title: focus.title, at: Date.now(), ref, ventureTaskId: ref?.kind === 'kit' ? ref.id : undefined, prevFocus: focus }
   await setKV('focusDoneLog', [...(await getKV<FocusDone[]>('focusDoneLog', [])).slice(-200), entry])
-  await setKV('focus', (await nextKitFocus()) ?? NO_FOCUS)
+  await setKV('focus', (await nextFocus(ymd(), ref)) ?? NO_FOCUS)
   return entry
 }
 export async function undoFinish(entry: FocusDone) {
@@ -154,27 +165,28 @@ const TAG_NOTE: Partial<Record<Tag, string>> = { VENTURE: 'RANGE Kit', CLIENT: '
 const startOf = (day: string) => parseYmd(day).getTime()
 const late = (from: string, today: string) => { const n = daysBetween(from, today); return n === 1 ? 'From yesterday' : `${n} days late` }
 
-/** Today's list: tasks, errands and job deadlines due by today, plus a RANGE Kit step when it isn't the one thing. */
+/** Today's list: tasks, errands and job deadlines due by today, plus a RANGE Kit step when that's on and it isn't the one thing. */
 export async function dayList(today = ymd()): Promise<DayItem[]> {
   const from = startOf(today)
   const doneToday = (r: { done?: boolean; doneAt?: number }) => !!r.doneAt && r.doneAt >= from
-  const [tasks, errands, jobs, kit, focus, log] = await Promise.all([
+  const [tasks, errands, jobs, kit, focus, log, kitOn] = await Promise.all([
     db.tasks.filter((t) => (t.done ? doneToday(t) || t.date === today : t.date <= today)).toArray(),
     db.errands.filter((e) => (e.done ? doneToday(e) : !!e.due && e.due <= today)).toArray(),
     db.jobs.filter((j) => (j.stage >= 4 ? doneToday(j) : !!j.due && j.due <= today)).toArray(),
     db.ventureTasks.orderBy('order').toArray(),
     getKV<Focus>('focus', NO_FOCUS),
     getKV<FocusDone[]>('focusDoneLog', []),
+    getKitOn(),
   ])
   // Whatever is on the one-thing card, or was finished from it today, isn't listed twice.
   const onCard = new Set([focus.ref, ...log.filter((d) => d.at >= from).map((d) => d.ref ?? (d.ventureTaskId ? { kind: 'kit' as const, id: d.ventureTaskId } : undefined))].filter((r) => !!r).map((r) => `${r.kind}-${r.id}`))
   const items: DayItem[] = [
     ...jobs.map((j) => ({ key: `job-${j.id}`, kind: 'job' as const, id: j.id!, title: j.title, note: j.stage >= 4 ? 'Delivered' : j.due === today ? 'Job, due today' : `Job, ${dueText(j.due, today)}`, hot: j.stage < 4, done: j.stage >= 4, at: j.doneAt })),
-    ...tasks.map((t) => ({ key: `task-${t.id}`, kind: 'task' as const, id: t.id!, title: t.title, note: t.done ? 'Done' : t.date < today ? late(t.date, today) : TAG_NOTE[t.tag] ?? '', hot: false, done: t.done, at: t.doneAt })),
+    ...tasks.map((t) => ({ key: `task-${t.id}`, kind: 'task' as const, id: t.id!, title: t.title, note: t.done ? 'Done' : t.date < today ? late(t.date, today) : t.tag === 'VENTURE' && !kitOn ? '' : TAG_NOTE[t.tag] ?? '', hot: false, done: t.done, at: t.doneAt })),
     ...errands.map((e) => { const due = e.firstDue ?? e.due; return { key: `errand-${e.id}`, kind: 'errand' as const, id: e.id!, title: e.title, note: e.done ? 'Done' : due < today ? late(due, today) : 'Errand', hot: false, done: e.done, at: e.doneAt } }),
     ...kit.filter((t) => t.done && doneToday(t)).map((t) => ({ key: `kit-${t.id}`, kind: 'kit' as const, id: t.id!, title: t.title, note: 'RANGE Kit', hot: false, done: true, at: t.doneAt })),
   ]
-  const step = focus.title && focus.ref?.kind !== 'kit' && focus.tag !== 'VENTURE' ? kit.find((t) => !t.done) : undefined
+  const step = kitOn && focus.title && focus.ref?.kind !== 'kit' && focus.tag !== 'VENTURE' ? kit.find((t) => !t.done) : undefined
   if (step) items.push({ key: `kit-${step.id}`, kind: 'kit', id: step.id!, title: step.title, note: 'RANGE Kit', hot: false, done: false })
   return items.filter((i) => !onCard.has(i.key)).sort((a, b) => Number(a.done) - Number(b.done) || Number(b.hot) - Number(a.hot) || (a.at ?? 0) - (b.at ?? 0))
 }

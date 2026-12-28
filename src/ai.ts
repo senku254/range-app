@@ -1,4 +1,4 @@
-import { db, getKV, PHASES } from './db'
+import { db, getKitOn, getKV, PHASES } from './db'
 import { ymd, kes } from './lib'
 import type { CalCache, FeedCache } from './online'
 import { bodyLifeSnapshot, lifeDue } from './life'
@@ -20,6 +20,7 @@ async function snapshot() {
     getKV('monthlyLock', ''),
     getKV<{ title: string }>('focus', { title: '' }),
   ])
+  const kitOn = await getKitOn()
   const [cal, feed] = await Promise.all([getKV<CalCache | null>('calendarCache', null), getKV<FeedCache | null>('feedCache', null)])
   const bodyLife = await bodyLifeSnapshot()
   const [ideas, saves] = await Promise.all([db.ideas.filter((i) => i.status !== 'done').toArray(), db.saves.orderBy('createdAt').reverse().limit(60).toArray()])
@@ -29,13 +30,13 @@ async function snapshot() {
     monthlyLock: lock,
     oneFocus: focus.title,
     openTasks: tasks.map((t) => ({ title: t.title, tag: t.tag, date: t.date })),
-    rangeKit: {
+    ...(kitOn && { rangeKit: {
       phase: PHASES[0],
       gates: gates.map((g) => `${g.label}: ${g.value}/${g.target}`),
       next90Days: vt.map((t) => `${t.done ? '[x]' : '[ ]'} ${t.title}`),
-    },
+    } }),
     money: moneyFacts,
-    recentMoney: money.map((m) => `${m.date} ${m.kind === 'saved' ? (m.amount < 0 ? 'out of pot' : 'into pot') : m.kind} KES ${kes(Math.abs(m.amount))}${m.category ? ` [${m.category}${m.big ? ', big one-off' : ''}]` : ''}${m.source ? ` [${m.source}]` : ''} ${m.note}`),
+    recentMoney: money.map((m) => `${m.date} ${m.kind === 'saved' ? (m.amount < 0 ? 'out of a goal' : 'into a goal') : m.kind} KES ${kes(Math.abs(m.amount))}${m.category ? ` [${m.category}${m.big ? ', big one-off' : ''}]` : ''}${m.source ? ` [${m.source}]` : ''} ${m.note}`),
     jobs: jobs.map((j) => `${j.code} ${j.title} (${j.client}) stage ${['brief', 'refs', 'draft', 'revisions', 'delivered'][j.stage]} due ${j.due || 'none'}`),
     recentCaptures: captures.map((c) => `${c.type}: ${c.text || '(voice note)'}${c.filed ? '' : ' [unsorted]'}`),
     courtLast14Days: court.map((c) => `${c.date} ${c.status}`),
@@ -46,11 +47,11 @@ async function snapshot() {
   }
 }
 
-const SYSTEM = `You are RANGE, the personal operating system of a Nairobi filmmaker, poster designer and founder of RANGE Kit (camera, lighting and grip rental, launching 2027).
+const system = (kitOn: boolean) => `You are RANGE, the personal operating system of a Nairobi filmmaker and poster designer${kitOn ? ', and founder of RANGE Kit (camera, lighting and grip rental)' : ''}.
 Rules: Use only the records provided as facts. Never invent amounts, dates, bookings or progress. If the records don't say, say so plainly.
 People appear as Person 1, Person 2 and so on: use those labels exactly as they are.
 Be direct and brief: short sentences, no motivational filler, no emoji. Money is in KES.
-End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: TASKS · RANGE KIT · MONEY · TRAINING).`
+End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: TASKS · JOBS · MONEY · TRAINING).`
 
 type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
 
@@ -82,7 +83,7 @@ export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'):
     : question
   // Names of people you check in on never leave the device: they go out as labels and come back as names.
   const names = await nameShield()
-  const out = await gemini([{ text: names.hide(`RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}`) }], SYSTEM)
+  const out = await gemini([{ text: names.hide(`RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}`) }], system(await getKitOn()))
   return names.show(out) || 'No answer came back.'
 }
 

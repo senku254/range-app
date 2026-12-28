@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, getKV } from './db'
+import { db, getKitOn, getKV } from './db'
 import { planDue, type FocusRun } from './day'
 import { ymd } from './lib'
 import { isMpesa } from './money'
@@ -54,7 +54,9 @@ export const NAV: { r: Route; label: string; icon: string; sub?: string }[] = [
   { r: 'ask', label: 'Ask RANGE', icon: 'spark', sub: 'Questions about your own records' },
   { r: 'settings', label: 'Settings', icon: 'settings', sub: 'Day, reminders, AI, sync, backup' },
 ]
-const BAR = NAV.slice(0, 4), REST = NAV.slice(4)
+const BAR = NAV.slice(0, 4)
+/** The menu, without RANGE Kit while it's on hold. */
+export const useNav = () => { const on = useLiveQuery(() => getKitOn(), []); return on ? NAV : NAV.filter((n) => n.r !== 'kit') }
 
 export default function App() {
   const [{ route, capture: capFromHash, sub }, setNav] = useState(readHash)
@@ -69,6 +71,7 @@ export default function App() {
   const [moneyLog, setMoneyLog] = useState<LogInit | null>(boot && isMpesa(boot) ? { mode: 'mpesa', text: boot } : null)
   const tablet = useMedia('(min-width: 760px)')
   const returns = useReturns()
+  const nav = useNav()
   // The morning plan opens in place of Today. It's checked when you arrive or come back, never while you're in the middle of something.
   const plan = useLiveQuery(async () => route === 'today' && !(await getKV<FocusRun | null>('focusRun', null)) && await planDue(), [route, returns])
 
@@ -110,12 +113,12 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('[role=dialog]')) return
       if (e.key === 'n' || e.key === 'c') { e.preventDefault(); setCapture(true) }
-      const r = NAV[Number(e.key) - 1]?.r
+      const r = nav[Number(e.key) - 1]?.r
       if (r) go(r)
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [])
+  }, [nav.length]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { scrollTo(0, 0) }, [route, sub])
 
   const closeCapture = () => { setCapture(false); if (location.hash === '#/capture') history.replaceState(null, '', '#/today') }
@@ -179,6 +182,7 @@ function TopBar({ route, onMenu }: { route: Route; onMenu: () => void }) {
 
 /** Everything beyond the bar, one plain row each. */
 function Menu({ route, onClose }: { route: Route; onClose: () => void }) {
+  const rest = useNav().slice(BAR.length)
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     addEventListener('keydown', k)
@@ -190,7 +194,7 @@ function Menu({ route, onClose }: { route: Route; onClose: () => void }) {
       <div className="topbar"><Wordmark w={78} /><button className="sq" autoFocus onClick={onClose} aria-label="Close menu" style={{ color: 'var(--bone)' }}><Icon name="x" size={22} /></button></div>
       <nav aria-label="Everything else" style={{ padding: '16px 20px 0' }}>
         <h1 className="h-display" style={{ marginBottom: 12 }}>Everything else</h1>
-        {REST.map((n) => (
+        {rest.map((n) => (
           <a key={n.r} href={`#/${n.r}`} onClick={onClose} className="menu-row" aria-current={route === n.r ? 'page' : undefined}>
             <Icon name={n.icon} size={22} color="var(--muted)" /><span style={{ flex: 1 }}><b>{n.label}</b><small>{n.sub}</small></span><Icon name="arrow" size={18} color="var(--dim)" />
           </a>
@@ -213,6 +217,7 @@ function BottomNav({ route, onCapture }: { route: Route; onCapture: () => void }
 }
 
 function Sidebar({ route, onCapture, onPalette }: { route: Route; onCapture: () => void; onPalette: () => void }) {
+  const rest = useNav().slice(BAR.length)
   const on = route === 'tasks' ? 'today' : route
   const link = (n: typeof NAV[number], i: number) => (
     <a key={n.r} href={`#/${n.r}`} aria-current={on === n.r ? 'page' : undefined} className="side-link">
@@ -226,7 +231,7 @@ function Sidebar({ route, onCapture, onPalette }: { route: Route; onCapture: () 
       <button onClick={onPalette} className="side-link" style={{ marginBottom: 12 }}><Icon name="search" size={19} />Search<span className="k" aria-hidden="true">Ctrl K</span></button>
       {BAR.map(link)}
       <div style={{ height: 16, flexShrink: 0 }} />
-      {REST.map((n, i) => link(n, i + BAR.length))}
+      {rest.map((n, i) => link(n, i + BAR.length))}
     </nav>
   )
 }

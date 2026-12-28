@@ -42,3 +42,5 @@ export function buildIcs(wake: string, court: string) {
     ...ev('range-court', court, 120, 'RANGE · Court', 'Basketball practice.'),
     'END:VCALENDAR'].join('\r\n')
 }
+/** A typed amount, "12,000" included, as a whole number. */
+export const num = (s: string) => Math.round(Number(s.replace(/[, ]/g, '')) || 0)

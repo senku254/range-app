@@ -17,7 +17,9 @@ export type MoneyKind = 'spent' | 'earned' | 'saved'
  */
 export interface MoneyEntry { id?: number; kind: MoneyKind; amount: number; note: string; goalId?: string; date: string; createdAt: number; category?: string; big?: boolean; potId?: string; source?: string; payee?: string; code?: string; preset?: string; alt?: number }
 /** A pot. `book` keeps RANGE money apart from your own; `step` raises the monthly amount from a month on; `auto` = the target follows your costs. */
-export interface Goal { id: string; name: string; target: number | null; note: string; order: number; book?: 'personal' | 'business'; by?: string; monthly?: number; step?: { from: string; monthly: number }; home?: string; rate?: number; auto?: boolean }
+export interface Goal { id: string; name: string; target: number | null; note: string; order: number; book?: 'personal' | 'business'; by?: string; monthly?: number; step?: { from: string; monthly: number }; home?: string; rate?: number; auto?: boolean
+  /** Place in line: goals with one fill one at a time. `wish` = the target is its wishlist added up. `sell` = what the old one should bring in. */
+  queue?: number; wish?: boolean; sell?: number; sellName?: string; boughtAt?: number }
 /** A wishlist item. `addedAt` starts the 72-hour cooling-off; buying pays for it out of `potId`. */
 export interface BoardItem { id?: number; name: string; status: 'done' | 'next' | 'later'; order: number; price?: number; potId?: string; addedAt?: number; boughtAt?: number }
 export interface Job { id?: number; code: string; title: string; client: string; kind: string; stage: number; due: string; notes: string; createdAt: number; fee?: number; paidAt?: number; doneAt?: number; prevStage?: number }
@@ -33,8 +35,8 @@ export interface HabitDay { key: string; habitId: number; date: string }
 export interface SleepNight { date: string; hours: number }
 // Life
 export type Cadence = 'monthly' | 'yearly' | 'once'
-/** `ends` = the last payment (a loan); after it the bill drops off. */
-export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number; ends?: string }
+/** `ends` = the last payment (a loan); after it the bill drops off. `day` = its real day of the month, kept once a short month moves `due` earlier. */
+export interface Bill { id?: number; name: string; amount: number; cadence: Cadence; due: string; logToMoney: boolean; createdAt: number; ends?: string; day?: number }
 /** `log` keeps every check-in date; `last` is the latest, for the due date. */
 export interface Person { id?: number; name: string; every: number; last: string; note: string; log?: string[]; createdAt: number }
 /** `firstDue` keeps the real due date when an overdue errand is carried to today. */
@@ -150,6 +152,9 @@ export async function getKV<T>(key: string, fallback: T): Promise<T> {
   return (r?.value as T) ?? fallback
 }
 export const setKV = (key: string, value: unknown) => db.kv.put({ key, value })
+
+/** RANGE Kit is on hold unless you switch it on in Settings. Its records are kept either way. */
+export const getKitOn = () => getKV('kitOn', false)
 
 export const PHASES = [
   { n: 1, short: '27 EST', name: 'Establish', year: 2027, goal: 'Prove demand and build trust before owning gear; save the first kit.', gate: '150+ community members, about 76 brokered days with zero unpaid damage, 15+ pre-bookings for January 2028, kit bought.' },

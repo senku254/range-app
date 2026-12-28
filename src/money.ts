@@ -1,4 +1,4 @@
-import { db, getKV, setKV, type Bill, type BoardItem, type Goal, type MoneyEntry } from './db'
+import { db, getKitOn, getKV, setKV, type Bill, type BoardItem, type Goal, type MoneyEntry } from './db'
 import { addDays, ymd } from './lib'
 import { daysBetween, nextDue, parseYmd, weekDays } from './life'
 
@@ -6,13 +6,14 @@ import { daysBetween, nextDue, parseYmd, weekDays } from './life'
   Money: the rules behind the Money screen, Today's money card, Capture, the share sheet,
   Review and Ask RANGE.
 
-  The model is the plan you set on 6 December 2026:
+  The model:
   - A daily cap (KES 750) inside a weekly envelope of 7 x the cap, Monday to Sunday. "Safe to spend today" is
     what's left in the envelope spread over the days left, never more than the cap, minus today's spends.
-    A heavy day lowers the days after it; a quiet day doesn't raise them, it grows Sunday's sweep to the kit fund.
-  - Big one-offs (an appliance, rent) stay outside the envelope.
-  - Payday (end of month, onto M-Pesa) gets split into bills, pots and the everyday envelope.
-  - Design-gig money goes 100% to the RANGE Kit fund; RANGE Kit commission puts 10% in the damage reserve.
+    A heavy day lowers the days after it; a quiet day doesn't raise them, it grows Sunday's sweep to your goal.
+  - The budget runs from one real payday to the next. Logging a salary starts a new stretch; you set when the next is due.
+  - Big one-offs stay outside the envelope and come out of what's spare. Once nothing is spare, the daily amount drops.
+  - Goals fill one at a time, in your order. Gigs, Sunday leftovers and part of each salary go to the current one.
+  - RANGE Kit money rules (gigs and commission to the kit fund) only apply while RANGE Kit is switched on in Settings.
 
   Records stay in the existing `money` table so older screens keep working:
   - spent  = money out. `category`, `big` (outside the cap), `potId` (paid out of a pot), `preset`, `alt`.
@@ -26,9 +27,14 @@ export const SOURCES = [['salary', 'Salary'], ['gig', 'Design gig'], ['commissio
 export type Source = typeof SOURCES[number][0]
 export const sourceLabel = (s?: string) => SOURCES.find(([k]) => k === s)?.[1] ?? 'Other'
 
-export interface MoneyPlan { salary: number; payday: number; dailyCap: number; family: number }
-export const DEFAULT_PLAN: MoneyPlan = { salary: 65000, payday: 30, dailyCap: 750, family: 1500 }
-export const getPlan = () => getKV<MoneyPlan | null>('moneyPlan', null)
+/** `payday` is the usual day of the month, only used to guess the next date. `goal` goes to the current goal from each salary, `goalStep` once the loan is done. */
+export interface MoneyPlan { salary: number; payday: number; dailyCap: number; family: number; goal: number; goalStep: { from: string; amount: number } }
+export const DEFAULT_PLAN: MoneyPlan = { salary: 65000, payday: 30, dailyCap: 750, family: 1500, goal: 12000, goalStep: { from: '2027-05', amount: 19000 } }
+/** Your saved numbers, or null before set-up. Plans saved by an older version get the newer fields filled in. */
+export const getPlan = async (): Promise<MoneyPlan | null> => {
+  const p = await getKV<Partial<MoneyPlan> | null>('moneyPlan', null)
+  return p && { ...DEFAULT_PLAN, ...p }
+}
 
 /** One-tap spends, from your own day: the matatu, the Uber boda you want to cut, the work lunch. */
 export interface Preset { label: string; amount: number; category: Category; alt?: number }
@@ -56,18 +62,21 @@ export interface Envelope {
   cap: number; weekCap: number; days: string[]; perDay: number[]; spent: number; spentToday: number
   left: number; daysLeft: number; safe: number; pct: number
 }
-export function envelope(entries: MoneyEntry[], dailyCap: number, today = ymd()): Envelope {
+/** `daily` is what the money left until payday allows a day (see moneyLeft); below the cap, it takes over. */
+export function envelope(entries: MoneyEntry[], dailyCap: number, today = ymd(), daily = dailyCap): Envelope {
   const days = weekDays(parseYmd(today))
-  const weekCap = dailyCap * 7
   const mine = entries.filter((m) => isEveryday(m) && m.date >= days[0] && m.date <= days[6])
   const perDay = days.map((d) => mine.filter((m) => m.date === d).reduce((a, b) => a + b.amount, 0))
   const i = Math.max(0, days.indexOf(today))
   const before = perDay.slice(0, i).reduce((a, b) => a + b, 0)
   const spentToday = perDay[i] ?? 0
   const daysLeft = 7 - i
-  const allowance = Math.min(dailyCap, Math.max(0, weekCap - before) / daysLeft)
+  const cap = Math.min(dailyCap, daily)
+  const full = dailyCap * 7
+  const weekCap = cap < dailyCap ? Math.min(full, before + cap * daysLeft) : full
+  const allowance = Math.min(cap, Math.max(0, full - before) / daysLeft)
   const spent = perDay.reduce((a, b) => a + b, 0)
-  return { cap: dailyCap, weekCap, days, perDay, spent, spentToday, left: weekCap - spent, daysLeft, safe: Math.round(allowance - spentToday), pct: spent / weekCap }
+  return { cap, weekCap, days, perDay, spent, spentToday, left: weekCap - spent, daysLeft, safe: Math.round(allowance - spentToday), pct: weekCap ? spent / weekCap : spent ? 1 : 0 }
 }
 
 /** Amber at 80% of the week, red past it. */
@@ -99,7 +108,7 @@ export function potStatus(p: Goal, balance: number, target: number | null, today
     const m = potMonthly(p)
     return m ? { tone: 'good', text: `About ${Math.ceil(left / m)} more month${Math.ceil(left / m) === 1 ? '' : 's'} at KES ${fmt(m)} a month` } : { tone: 'none', text: `KES ${fmt(left)} to go` }
   }
-  // Payday at the end of each month pays for the next, so count every month after this one up to the target month.
+  // Each salary pays for the month after it, so count every month after this one up to the target month.
   let projected = balance
   const end = p.by.slice(0, 7)
   for (let d = parseYmd(`${today.slice(0, 7)}-01`), i = 0; i < 240; i++) {
@@ -111,7 +120,7 @@ export function potStatus(p: Goal, balance: number, target: number | null, today
   const when = parseYmd(p.by).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
   if (projected >= target) return { tone: 'good', text: `On track: about KES ${fmt(Math.round(projected))} by ${when}` }
   const short = Math.round(target - projected)
-  return { tone: 'behind', text: potMonthly(p) ? `At this pace about KES ${fmt(Math.round(projected))} by ${when}: KES ${fmt(short)} short.${p.book === 'business' ? ' Gigs and commission close the gap.' : ''}` : `Needs KES ${fmt(Math.ceil(left / Math.max(1, Math.round(daysBetween(today, p.by) / 30.4))))} a month to hit it by ${when}` }
+  return { tone: 'behind', text: potMonthly(p) ? `At this pace about KES ${fmt(Math.round(projected))} by ${when}: KES ${fmt(short)} short.` : `Needs KES ${fmt(Math.ceil(left / Math.max(1, Math.round(daysBetween(today, p.by) / 30.4))))} a month to hit it by ${when}` }
 }
 
 /* ───────────── habits and the review ───────────── */
@@ -199,7 +208,7 @@ export function periodMoney(entries: MoneyEntry[], o: { from: string; to: string
   if (fees - fulizaFees >= 50) tips.push(`M-Pesa fees: KES ${fmt(fees - fulizaFees)}. Paying a till (Buy Goods) instead of sending money costs you nothing.`)
   const jump = cats.filter((c) => c.prev > 0 && c.cat !== 'Fees' && c.amount - c.prev >= 500 && c.amount >= c.prev * 1.3).sort((a, b) => (b.amount - b.prev) - (a.amount - a.prev))[0]
   if (jump) tips.push(`${jump.cat} is up KES ${fmt(jump.amount - jump.prev)} on last ${o.word} (${fmt(jump.prev)} to ${fmt(jump.amount)}).`)
-  if (!tips.length && perDay.length && spends.length) tips.push(`Under the cap every day so far. Keep it going: what's left in the week goes to the kit fund on Sunday.`)
+  if (!tips.length && perDay.length && spends.length) tips.push(`Under the cap every day so far. Keep it going: what's left in the week goes to your goal on Sunday.`)
 
   return {
     days: perDay.length, under: perDay.length - over, over, everyday, capTotal: o.cap * perDay.length, heaviest, cats,
@@ -209,7 +218,7 @@ export function periodMoney(entries: MoneyEntry[], o: { from: string; to: string
 }
 
 /** One paragraph of the period's money for the AI draft. */
-export function periodMoneyFacts(pm: PeriodMoney, potName: (id: string) => string, kitPace: string, word: string) {
+export function periodMoneyFacts(pm: PeriodMoney, potName: (id: string) => string, goalPace: string, word: string) {
   const fmt = (n: number) => Math.round(n).toLocaleString('en-KE')
   return [
     `Money this ${word}: under the daily cap on ${pm.under} of ${pm.days} days; everyday spending KES ${fmt(pm.everyday)} against a cap of ${fmt(pm.capTotal)}.`,
@@ -217,52 +226,188 @@ export function periodMoneyFacts(pm: PeriodMoney, potName: (id: string) => strin
     pm.cats.length ? `By category (last ${word} in brackets): ${pm.cats.map((c) => `${c.cat} ${fmt(c.amount)} (${fmt(c.prev)})`).join(', ')}.` : '',
     pm.habits.length ? `Habits: ${pm.habits.map((h) => `${h.key} x${h.n} KES ${fmt(h.total)}${h.extra ? `, ${fmt(h.extra)} more than the cheaper option` : ''}`).join('; ')}.` : '',
     pm.fees ? `Fees KES ${fmt(pm.fees)} (Fuliza ${fmt(pm.fulizaFees)}).` : '',
-    pm.intoPots.length ? `Into pots: ${pm.intoPots.map((p) => `${potName(p.goalId)} ${fmt(p.amount)}`).join(', ')}${pm.sweep ? `, including a Sunday sweep of ${fmt(pm.sweep)}` : ''}.` : 'Nothing moved into pots.',
-    `Kit fund: ${kitPace}`,
+    pm.intoPots.length ? `Into goals: ${pm.intoPots.map((p) => `${potName(p.goalId)} ${fmt(p.amount)}`).join(', ')}${pm.sweep ? `, including a Sunday sweep of ${fmt(pm.sweep)}` : ''}.` : 'Nothing moved into goals.',
+    `Current goal: ${goalPace}`,
   ].filter(Boolean).join(' ')
+}
+
+/* ───────────── goals, one at a time ───────────── */
+
+/** The goals that wait their turn, in your order. Emergency and other pots sit outside the queue. */
+export const queueOf = (goals: Goal[]) => goals.filter((g) => g.queue !== undefined && !g.boughtAt).sort((a, b) => a.queue! - b.queue!)
+/** What's still to buy for a goal whose target is its wishlist, in order. */
+export const wishFor = (g: Goal, board: BoardItem[]) => board.filter((b) => b.potId === g.id && b.status === 'next').sort((a, b) => a.order - b.order)
+
+/** The full price of a goal: its wishlist added up, or the target you typed. Null when there isn't one yet. */
+export function goalPrice(g: Goal, board: BoardItem[]) {
+  if (g.wish) return wishFor(g, board).reduce((a, b) => a + (b.price ?? 0), 0) || null
+  return g.target
+}
+/** What has to be saved: the price less what selling the old one should bring in. */
+export const goalToSave = (g: Goal, board: BoardItem[]) => { const p = goalPrice(g, board); return p === null ? null : Math.max(0, p - (g.sell ?? 0)) }
+
+/** Full, so the next goal starts filling. A wishlist goal isn't full while something on it has no price. */
+export function goalFull(g: Goal, balance: number, board: BoardItem[]) {
+  if (g.wish) { const items = wishFor(g, board); return !items.length || (items.every((i) => i.price) && balance >= goalToSave(g, board)!) }
+  const need = goalToSave(g, board)
+  return need !== null && balance >= need
+}
+/** The goal money goes to now: the first in your order that isn't full. When all are full, the last one keeps going. */
+export function currentGoal(goals: Goal[], entries: MoneyEntry[], board: BoardItem[]): Goal | undefined {
+  const q = queueOf(goals)
+  return q.find((g) => !goalFull(g, potBalance(entries, g.id), board)) ?? q[q.length - 1]
+}
+export async function getCurrentGoal() {
+  const [goals, entries, board] = await Promise.all([db.goals.toArray(), db.money.toArray(), db.board.toArray()])
+  return currentGoal(goals, entries, board)
+}
+
+/** What a salary in `month` puts into the current goal. */
+export const goalMonthly = (plan: MoneyPlan, month: string) => month >= plan.goalStep.from ? plan.goalStep.amount : plan.goal
+/** The month of the salary that covers `need` more, counting from the next payday. Null when nothing goes in. */
+export function salaryThatCovers(need: number, plan: MoneyPlan, nextPayday: string): string | null {
+  let got = 0
+  for (let i = 0; i < 120; i++) {
+    const d = parseYmd(`${nextPayday.slice(0, 7)}-01`)
+    const month = ymd(new Date(d.getFullYear(), d.getMonth() + i, 1)).slice(0, 7)
+    got += goalMonthly(plan, month)
+    if (got >= need) return month
+  }
+  return null
 }
 
 /* ───────────── income routing ───────────── */
 
 export interface Move { goalId: string; amount: number; why: string }
-/** Your rules: gig money all goes to RANGE; commission puts 10% aside for damage, the rest in the kit fund. */
-export function routeIncome(source: Source, amount: number): Move[] {
+/** Where extra money goes: gigs and commission to the current goal, or by the RANGE Kit rules while that's switched on. */
+export interface IncomeTo { goal?: Goal; kitOn: boolean }
+export const getIncomeTo = async (): Promise<IncomeTo> => ({ goal: await getCurrentGoal(), kitOn: await getKitOn() })
+export function routeIncome(source: Source, amount: number, to: IncomeTo): Move[] {
+  if (source !== 'gig' && source !== 'commission') return []
+  if (!to.kitOn) return to.goal ? [{ goalId: to.goal.id, amount, why: `Extra money, to ${to.goal.name}` }] : []
   if (source === 'gig') return [{ goalId: 'kit', amount, why: 'Design gig: 100% to RANGE' }]
-  if (source === 'commission') {
-    const reserve = Math.round(amount * 0.1)
-    return [{ goalId: 'reserve', amount: reserve, why: '10% damage reserve' }, { goalId: 'kit', amount: amount - reserve, why: 'Rest to the kit fund' }]
+  const reserve = Math.round(amount * 0.1)
+  return [{ goalId: 'reserve', amount: reserve, why: '10% damage reserve' }, { goalId: 'kit', amount: amount - reserve, why: 'Rest to the kit fund' }]
+}
+
+/* ───────────── from payday to payday ───────────── */
+
+/** The stretch the budget covers. `split` = its salary has been divided up. `prev` puts it back if that salary was a mistake. */
+export interface PayPeriod { start: string; next: string; split: boolean; prev?: Omit<PayPeriod, 'prev'> }
+
+/** A first guess at the next payday: your usual day at least 20 days out, or the Friday before when that's a weekend. */
+export function guessPayday(start: string, day: number) {
+  const from = addDays(parseYmd(start), 20)
+  const at = (m: number) => new Date(from.getFullYear(), m, Math.min(day, new Date(from.getFullYear(), m + 1, 0).getDate()))
+  let d = at(from.getMonth())
+  if (ymd(d) < ymd(from)) d = at(from.getMonth() + 1)
+  return ymd(addDays(d, d.getDay() === 6 ? -1 : d.getDay() === 0 ? -2 : 0))
+}
+export async function getPeriod(today = ymd()): Promise<PayPeriod> {
+  const saved = await getKV<PayPeriod | null>('payPeriod', null)
+  return saved ?? { start: today, next: guessPayday(today, (await getPlan())?.payday ?? DEFAULT_PLAN.payday), split: true }
+}
+/** A salary came in: start a new stretch from that day. A second part within ten days, or an older one, joins the current stretch. */
+export async function startPeriod(date: string) {
+  const now = await getKV<PayPeriod | null>('payPeriod', null)
+  if (now && daysBetween(now.start, date) < 10) return
+  const plan = await getPlan() ?? DEFAULT_PLAN
+  await setKV('payPeriod', { start: date, next: guessPayday(date, plan.payday), split: false, prev: now ? { start: now.start, next: now.next, split: now.split } : undefined } satisfies PayPeriod)
+}
+/** Deletes an entry. Deleting the salary that started a stretch, before it's split, goes back to the stretch before. */
+export async function removeEntry(m: MoneyEntry) {
+  await db.transaction('rw', db.money, db.kv, async () => {
+    await db.money.delete(m.id!)
+    const p = await getKV<PayPeriod | null>('payPeriod', null)
+    if (m.source === 'salary' && p?.prev && !p.split && p.start === m.date) await setKV('payPeriod', p.prev)
+  })
+}
+
+export interface DueBill { name: string; amount: number; due: string }
+/** Every payment due before `before` (and from `from` on), so a monthly bill counts once for each time it falls due. */
+export function billsDue(bills: Bill[], before: string, from = ''): DueBill[] {
+  const out: DueBill[] = []
+  for (const b of bills) {
+    // Counted from the bill's own date each time, so a short February doesn't shift the months after it.
+    for (let due = b.due, i = 0; due < before && i < 60 && !(b.ends && i && due > b.ends); i++, due = nextDue(b.due, b.cadence, b.day, i)) {
+      if (due >= from) out.push({ name: b.name, amount: b.amount, due })
+      if (b.cadence === 'once') break
+    }
   }
-  return []
+  return out.sort((a, b) => a.due.localeCompare(b.due))
 }
 
-/* ───────────── payday ───────────── */
-
-export interface PaydayLine { key: string; label: string; amount: number; kind: 'bill' | 'pot' | 'envelope' | 'family'; goalId?: string; note?: string }
-/** Next payday on or after `from`: the plan's day, or the month's last day if shorter. */
-export function nextPayday(day: number, from = new Date()) {
-  const at = (y: number, m: number) => new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()))
-  const t = at(from.getFullYear(), from.getMonth())
-  return ymd(t) >= ymd(from) ? t : at(from.getFullYear(), from.getMonth() + 1)
-}
-/** The payday that's open now: the one just gone for six days after it, otherwise the next one. */
-export const currentPayday = (day: number, now = new Date()) => nextPayday(day, addDays(now, -6))
-/** Payday window: from 3 days before payday to 6 days after, until the split is done. */
-export function inPaydayWindow(day: number, now = new Date()) {
-  const next = currentPayday(day, now)
-  const d = daysBetween(ymd(now), ymd(next))
-  return d <= 3 && d >= -6 ? ymd(next).slice(0, 7) : null
+/** What you said you have in M-Pesa and unlocked Ziidi, and when. Goals are kept apart and aren't in it. */
+export interface Balance { amount: number; at: number }
+/** Entries logged since the balance was typed change it. One dated before that day was already in the figure. */
+const sinceBalance = (m: MoneyEntry, b: Balance) => m.createdAt > b.at && m.date >= ymd(new Date(b.at))
+export function balanceNow(entries: MoneyEntry[], b: Balance) {
+  return entries.reduce((a, m) => !sinceBalance(m, b) ? a : a + (m.kind === 'earned' ? m.amount : m.kind === 'saved' ? -m.amount : m.potId ? 0 : -m.amount), b.amount)
 }
 
-export function paydayLines(plan: MoneyPlan, bills: Bill[], pots: Goal[], month: string): PaydayLine[] {
-  const lines: PaydayLine[] = []
-  for (const b of bills.filter((b) => b.cadence === 'monthly' && (!b.ends || b.ends.slice(0, 7) >= month))) lines.push({ key: `bill-${b.id}`, label: b.name, amount: b.amount, kind: 'bill', note: 'Set aside, pay when due' })
-  const yearly = bills.filter((b) => b.cadence === 'yearly').reduce((a, b) => a + b.amount, 0)
-  if (yearly) lines.push({ key: 'yearly', label: 'Yearly renewals ÷ 12', amount: Math.round(yearly / 12), kind: 'bill', note: 'Set aside' })
-  for (const p of pots) { const m = potMonthly(p, month); if (m) lines.push({ key: `pot-${p.id}`, label: p.name, amount: m, kind: 'pot', goalId: p.id }) }
-  if (plan.family) lines.push({ key: 'family', label: 'Family and people', amount: plan.family, kind: 'family', note: 'Spend when needed' })
-  lines.push({ key: 'env', label: `Everyday · ${plan.dailyCap.toLocaleString('en-KE')} a day x 30`, amount: plan.dailyCap * 30, kind: 'envelope', note: 'Stays on M-Pesa' })
-  return lines
+export interface MoneyLeft {
+  period: PayPeriod; today: string; days: number; dayNo: number; length: number; cap: number
+  /** Undefined until you've typed a balance. The rest is only meaningful with one. */
+  balance?: number; bills: DueBill[]; family: number; everyday: number; spentToday: number
+  /** The balance less bills and family; `spare` also takes off everyday money. */
+  free: number; spare: number
+  /** What each day until payday can take, never above the cap. */
+  daily: number
 }
+export function moneyLeft(o: { entries: MoneyEntry[]; bills: Bill[]; plan: MoneyPlan; period: PayPeriod; balance: Balance | null; today: string }): MoneyLeft {
+  const { entries, plan, period, today } = o
+  const cap = plan.dailyCap
+  // Today and payday itself both count, in case the salary lands late in the day.
+  const days = Math.max(1, daysBetween(today, period.next) + 1)
+  const bills = billsDue(o.bills, period.next)
+  const familySpent = entries.filter((m) => m.kind === 'spent' && !m.potId && m.category === 'Family and gifts' && m.date >= period.start).reduce((a, b) => a + b.amount, 0)
+  const family = Math.max(0, plan.family - familySpent)
+  const spentToday = entries.filter((m) => m.date === today && isEveryday(m)).reduce((a, b) => a + b.amount, 0)
+  const everyday = cap * (days - 1) + Math.max(0, cap - spentToday)
+  const base = { period, today, days, dayNo: Math.max(1, daysBetween(period.start, today) + 1), length: daysBetween(period.start, period.next) + 1, cap, bills, family, everyday, spentToday }
+  if (!o.balance) return { ...base, free: 0, spare: 0, daily: cap }
+  const balance = balanceNow(entries, o.balance)
+  const free = balance - family - bills.reduce((a, b) => a + b.amount, 0)
+  // Spread as it stood this morning, so spending today's money doesn't lower today's amount.
+  return { ...base, balance, free, spare: free - everyday, daily: Math.max(0, Math.min(cap, Math.floor((free + spentToday) / days))) }
+}
+export async function getMoneyLeft(today = ymd()): Promise<MoneyLeft> {
+  const [entries, bills, plan, period, balance] = await Promise.all([db.money.toArray(), db.bills.toArray(), getPlan(), getPeriod(today), getKV<Balance | null>('moneyBalance', null)])
+  return moneyLeft({ entries, bills, plan: plan ?? DEFAULT_PLAN, period, balance, today })
+}
+
+/** What a one-off paid from spending money does to the daily amount. `short` = more than there is until payday. */
+export function oneOffEffect(left: MoneyLeft, amount: number): { daily: number; short: number } {
+  const daily = Math.floor((left.free + left.spentToday - amount) / left.days)
+  return { daily: Math.max(0, Math.min(left.cap, daily)), short: Math.max(0, amount - left.free) }
+}
+
+export interface SplitLine { key: string; label: string; amount: number; note?: string; goalId?: string; want?: number }
+/**
+ * A salary divided up for its stretch: bills, family and everyday money first, then emergency, then the current goal.
+ * When it doesn't stretch that far the goal gets less, never the bills.
+ */
+export function splitSalary(o: { plan: MoneyPlan; bills: DueBill[]; paid?: number; goals: Goal[]; goal?: Goal; kitOn: boolean; start: string; next: string; salary: number }): { lines: SplitLine[]; rest: number } {
+  const { plan } = o
+  const days = daysBetween(o.start, o.next) + 1
+  const day = (d: string) => parseYmd(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+  const lines: SplitLine[] = o.bills.map((b, i) => ({ key: `bill-${i}`, label: b.name, amount: b.amount, note: `Due ${day(b.due)}` }))
+  if (o.paid) lines.push({ key: 'paid', label: 'Bills already paid', amount: o.paid })
+  if (plan.family) lines.push({ key: 'family', label: 'Family', amount: plan.family })
+  lines.push({ key: 'everyday', label: `${plan.dailyCap.toLocaleString('en-KE')} a day for ${days} days`, amount: plan.dailyCap * days })
+  let rest = o.salary - lines.reduce((a, l) => a + l.amount, 0)
+  const month = o.start.slice(0, 7)
+  const pots = o.goals.filter((g) => g.queue === undefined && (o.kitOn || !KIT_POTS.includes(g.id)) && potMonthly(g, month) > 0)
+  const save = [...pots.map((g) => ({ g, want: potMonthly(g, month) })), ...(o.goal ? [{ g: o.goal, want: goalMonthly(plan, month) }] : [])]
+  for (const { g, want } of save) {
+    const amount = Math.min(want, Math.max(0, rest))
+    lines.push({ key: `goal-${g.id}`, label: g.name, amount, goalId: g.id, want, note: amount < want ? `Usually ${want.toLocaleString('en-KE')}. This salary doesn't stretch that far.` : undefined })
+    rest -= amount
+  }
+  return { lines, rest }
+}
+/** Pots that belong to RANGE Kit and stay out of sight while it's on hold. */
+export const KIT_POTS = ['kit', 'reserve']
 
 /* ───────────── categories ───────────── */
 
@@ -403,6 +548,7 @@ export async function importMpesa(rows: ImportRow[]) {
   const now = Date.now()
   const seen = await knownCodes(rows.map((r) => txKey(r.tx)))
   let fz: Fuliza | null = null
+  const to = await getIncomeTo()
   for (const r of rows) {
     const { tx } = r
     const key = txKey(tx)
@@ -420,7 +566,8 @@ export async function importMpesa(rows: ImportRow[]) {
     if (r.as === 'spend') { await db.money.add({ ...common, kind: 'spent', amount: tx.amount, category: r.category, big: r.big || undefined }); await rememberPayee(tx.payee, r.category) }
     if (r.as === 'income') {
       await db.money.add({ ...common, kind: 'earned', amount: tx.amount, source: r.source })
-      for (const mv of routeIncome(r.source, tx.amount)) if (mv.amount) await db.money.add({ kind: 'saved', amount: mv.amount, goalId: mv.goalId, note: mv.why, date: tx.date, createdAt: now })
+      for (const mv of routeIncome(r.source, tx.amount, to)) if (mv.amount) await db.money.add({ kind: 'saved', amount: mv.amount, goalId: mv.goalId, note: mv.why, date: tx.date, createdAt: now })
+      if (r.source === 'salary') await startPeriod(tx.date)
     }
     if (r.as === 'save') await db.money.add({ ...common, kind: 'saved', amount: tx.amount, goalId: r.goalId })
     if (r.as === 'unsave') await db.money.add({ ...common, kind: 'saved', amount: -tx.amount, goalId: r.goalId })
@@ -437,9 +584,10 @@ export async function importMpesa(rows: ImportRow[]) {
  */
 export async function payBill(b: Bill, today = ymd()) {
   if (b.logToMoney !== false) await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, payee: b.name, category: 'Bills', date: today, createdAt: Date.now() })
-  const next = nextDue(b.due, b.cadence)
+  const day = b.day ?? parseYmd(b.due).getDate()
+  const next = nextDue(b.due, b.cadence, day)
   if (b.cadence === 'once' || (b.ends && next > b.ends)) await db.bills.delete(b.id!)
-  else await db.bills.update(b.id!, { due: next })
+  else await db.bills.update(b.id!, { due: next, day })
 }
 
 export const COOL_OFF_MS = 72 * 3600 * 1000
@@ -453,21 +601,23 @@ export async function moneySnapshot() {
   const [plan, entries, pots, fz, bills] = await Promise.all([
     getPlan(), db.money.where('date').aboveOrEqual(from).toArray(), db.goals.orderBy('order').toArray(), getFuliza(), db.bills.toArray(),
   ])
-  const all = await db.money.toArray()
+  const [all, board, left, kitOn] = await Promise.all([db.money.toArray(), db.board.toArray(), getMoneyLeft(today), getKitOn()])
   const cap = plan?.dailyCap ?? DEFAULT_PLAN.dailyCap
-  const env = envelope(entries, cap, today)
+  const env = envelope(entries, cap, today, left.daily)
+  const now = currentGoal(pots, all, board)
   const months = [...new Set(entries.map((m) => m.date.slice(0, 7)))].sort()
   const byMonth = months.map((mo) => {
     const rows = entries.filter((m) => m.date.startsWith(mo))
     const cats: Record<string, number> = {}
     for (const m of rows.filter((r) => r.kind === 'spent')) cats[m.category ?? 'Other'] = (cats[m.category ?? 'Other'] ?? 0) + m.amount
     const sum = (k: string) => rows.filter((r) => r.kind === k).reduce((a, b) => a + b.amount, 0)
-    return `${mo}: earned ${sum('earned')}, spent ${sum('spent')}, moved to pots ${sum('saved')}. Spending by category: ${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${c} ${v}`).join(', ') || 'none'}`
+    return `${mo}: earned ${sum('earned')}, spent ${sum('spent')}, moved to goals ${sum('saved')}. Spending by category: ${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${c} ${v}`).join(', ') || 'none'}`
   })
   return {
-    plan: plan ? `Salary KES ${plan.salary} on about day ${plan.payday} of the month (onto M-Pesa). Daily cap KES ${plan.dailyCap}, so KES ${plan.dailyCap * 7} a week. Big one-offs sit outside the cap.` : 'Money plan not set up yet.',
+    plan: plan ? `Salary KES ${plan.salary}. This stretch started ${left.period.start}; the next payday is expected ${left.period.next}. Daily cap KES ${plan.dailyCap}, so KES ${plan.dailyCap * 7} a week. Big one-offs come out of spare money; once that's gone the daily amount drops.` : 'Money plan not set up yet.',
     thisWeek: `Spent KES ${env.spent} of ${env.weekCap} this week (Mon to Sun). Safe to spend today: KES ${env.safe}. Days left: ${env.daysLeft}.`,
-    pots: pots.map((p) => { const b = potBalance(all, p.id); const t = potTarget(p, bills, cap); return `${p.name} (${p.book ?? 'personal'}${p.home ? `, kept in ${p.home}` : ''}): KES ${b}${t ? ` of ${t}` : ''}${p.by ? ` by ${p.by}` : ''}` }),
+    moneyLeft: left.balance === undefined ? 'No balance typed in yet.' : `KES ${left.balance} in M-Pesa and unlocked Ziidi. Before payday: bills ${left.bills.reduce((a, b) => a + b.amount, 0)}, family ${left.family}, everyday ${left.everyday}. ${left.spare >= 0 ? `Spare: ${left.spare}` : `Short by ${-left.spare}, so the daily amount is ${left.daily}`}.`,
+    goals: pots.filter((p) => !p.boughtAt && (kitOn || !KIT_POTS.includes(p.id))).map((p) => { const b = potBalance(all, p.id); const t = p.queue !== undefined ? goalToSave(p, board) : potTarget(p, bills, cap); return `${p.name}${p.id === now?.id ? ' (current goal, filling now)' : p.queue !== undefined ? ' (waits its turn)' : ''}: KES ${b}${t ? ` of ${t} to save` : ''}${p.sell ? `, plus about ${p.sell} from selling the ${p.sellName || 'old one'}` : ''}` }),
     fuliza: `Fuliza owed KES ${fz.owed} of a ${fz.limit} limit${fz.due ? `, due ${fz.due}` : ''}`,
     months: byMonth,
   }
