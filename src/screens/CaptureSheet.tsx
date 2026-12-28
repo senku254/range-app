@@ -5,7 +5,7 @@ import { ENTRY_LABEL, entryNote, entryTitle, readCapture, readEntry, retype, sav
 import { db, type TrainKind } from '../db'
 import { findLinks } from '../embed'
 import { vibrate, ymd } from '../lib'
-import { getPayeeCats, isMpesa } from '../money'
+import { getPayeeCats, isMpesa, weekWarningLine, weekWarningNow } from '../money'
 import { Check, Icon } from '../ui/bits'
 import { Sheet } from '../ui/sheet'
 import { toast } from '../ui/toast'
@@ -95,7 +95,8 @@ export default function CaptureSheet({ onClose, sort }: { onClose: () => void; s
     if (rest.length) {
       const e = rest[0]
       const undo = async () => { await saved.undo(); if (old) await db.captures.put(old) }
-      toast(rest.length > 1 ? `${word(rest.length)} things saved` : e.type === 'NOTE' ? 'Saved to the inbox' : e.type === 'IDEA' ? (e.spotlight ? 'Idea saved, and spotlit on Today' : 'Idea saved') : e.type === 'SAVE' ? 'Saved to the skill library' : e.type === 'TASK' ? `Task saved for ${entryNote(e).replace('Task for ', '')}` : `${entryTitle(e)}. Saved`, undo)
+      const warn = rest.some((x) => x.type === 'MONEY') ? await weekWarningNow().catch(() => null) : null
+      toast((rest.length > 1 ? `${word(rest.length)} things saved` : e.type === 'NOTE' ? 'Saved to the inbox' : e.type === 'IDEA' ? (e.spotlight ? 'Idea saved, and spotlit on Today' : 'Idea saved') : e.type === 'SAVE' ? 'Saved to the skill library' : e.type === 'TASK' ? `Task saved for ${entryNote(e).replace('Task for ', '')}` : `${entryTitle(e)}. Saved`) + (warn ? `. ${weekWarningLine(warn)}` : ''), undo)
     }
     if (income) openMoneyLog({ mode: 'income', amount: income.amount, note: income.text, captureId: rest.length ? undefined : sort?.id })
   }

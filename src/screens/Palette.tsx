@@ -4,6 +4,7 @@ import { ymd } from '../lib'
 import { go, useNav } from '../App'
 import { Icon } from '../ui/bits'
 import { toast } from '../ui/toast'
+import { openAssistant } from '../assistant'
 import { openMoneyLog } from './MoneyLog'
 
 interface Cmd { label: string; hint: string; run: () => void }
@@ -15,6 +16,7 @@ export default function Palette({ onClose, onCapture }: { onClose: () => void; o
   const cmds: Cmd[] = useMemo(() => [
     { label: 'Capture', hint: 'N', run: onCapture },
     ...nav.map((n, i) => ({ label: n.sub ? `${n.label}: ${n.sub}` : n.label, hint: i < 9 ? String(i + 1) : '', run: () => go(n.r) })),
+    { label: 'Ask RANGE', hint: '', run: () => openAssistant() },
     { label: 'Tasks and errands', hint: '', run: () => go('tasks') },
     { label: 'Plan the day', hint: '', run: () => go('plan') },
     { label: 'Close the day', hint: '', run: () => go('close') },
@@ -29,7 +31,7 @@ export default function Palette({ onClose, onCapture }: { onClose: () => void; o
   const list = cmds.filter((c) => c.label.toLowerCase().includes(q.toLowerCase()))
   const extra: Cmd[] = q.trim() ? [
     { label: `Add “${q.trim()}” to today`, hint: '', run: async () => { const id = await db.tasks.add({ title: q.trim(), tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() }); toast('Added to today', () => db.tasks.delete(id)) } },
-    { label: `Ask RANGE: ${q.trim()}`, hint: '', run: () => go('ask') },
+    { label: `Ask RANGE: ${q.trim()}`, hint: '', run: () => openAssistant(q) },
   ] : []
   const all = [...list, ...extra]
   useEffect(() => setI(0), [q])

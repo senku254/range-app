@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKitOn, getKV, setKV, KIT_PATH } from '../db'
 import { addDays, kes, monthName, ymd } from '../lib'
-import { askRange, aiErrorText } from '../ai'
+import { assistantError, draftReview } from '../assistant'
 import { currentGoal, DEFAULT_PLAN, getPlan, goalToSave, isEveryday, periodMoney, periodMoneyFacts, potBalance, potStatus, potTarget, type PeriodMoney } from '../money'
 import { countedDays, setFocus } from '../day'
 import { parseYmd } from '../life'
@@ -129,8 +129,8 @@ export default function Review() {
       const ask = period === 'quarter'
         ? `Write my ${period} review in 4 short lines: what went well, what slipped, one pattern you notice, and one concrete thing for next ${period}.`
         : `Write my ${period} review in 5 short lines: what went well, what slipped, one pattern you notice, one money tip for next ${period} drawn from the money numbers (name the habit and roughly what changing it saves in KES), and one concrete thing for next ${period}.`
-      setAi(await askRange(`${ask} Base it on these period numbers and the records. ${facts}${money}`))
-    } catch (e) { setAi(aiErrorText(e)) } finally { setAiBusy(false) }
+      setAi(await draftReview(`${ask} Base it on these period numbers and the records. ${facts}${money}`))
+    } catch (e) { setAi(assistantError(e)) } finally { setAiBusy(false) }
   }
 
   const planMonth = kitOn && period === 'month' && r.start.getFullYear() === 2027 ? KIT_PATH[r.start.getMonth()] - (r.start.getMonth() ? KIT_PATH[r.start.getMonth() - 1] : 0) : null

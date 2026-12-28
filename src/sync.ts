@@ -1,6 +1,6 @@
 import type { SupabaseClient, Session } from '@supabase/supabase-js'
 import type { Table } from 'dexie'
-import { db, keepDeviceOnly, repairPots, stripDeviceOnly } from './db'
+import { db, dropOldChats, keepDeviceOnly, repairPots, stripDeviceOnly } from './db'
 import { upgradeMoney } from './upgrade'
 
 /*
@@ -84,6 +84,13 @@ async function session(): Promise<Session | null> {
 
 /** The signed-in Supabase client, or null while sync is off or signed out. Used by reminders. */
 export async function cloud() { return client && readConfig()?.linked && await session() ? client : null }
+
+/** What RANGE's own server needs to know it's you: your session, checked against your Supabase project. Null when signed out. */
+export async function identity() {
+  const cfg = readConfig()
+  const s = cfg?.linked ? await session() : null
+  return cfg && s ? { token: s.access_token, key: cfg.key.trim(), owner: `${cfg.url.trim().replace(/\/$/, '')}#${s.user.id}` } : null
+}
 
 // Voice notes, uploaded videos and stills from them stay on the device that has them.
 const toRow = (r: Record<string, unknown>) => stripDeviceOnly(r)
@@ -245,6 +252,7 @@ export async function linkFromCloud() {
   writeConfig({ ...readConfig()!, linked: true, lastPull: rows.length ? rows[rows.length - 1].synced_at : undefined, lastSync: Date.now() })
   // After linking, so what it changes goes back up to the cloud copy.
   await upgradeMoney()
+  await dropOldChats()
   setStatus({ state: 'idle', lastSync: Date.now() })
 }
 

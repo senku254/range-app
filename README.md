@@ -13,7 +13,7 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
 - **Money**: runs from one real payday to the next, on a daily amount (KES 750 at most) inside a week of seven times that. **Safe to spend today** is the main number on Money, and a line on Today. Tabs:
   - **Week**: your usual one-tap spends, a Monday reminder to move the week's money from Ziidi to M-Pesa, the week day by day, where it went, habits to watch, Fuliza, recent entries, and from Sunday evening a check-in that moves what's left to your current goal. **Money left** is folded away at the bottom: type what's in M-Pesa and unlocked Ziidi once, and it shows the bills due before payday, family money, everyday money and what's spare. RANGE keeps the balance up to date from what you log.
   - **Goals**: one fills at a time, in an order you choose. Each has a price and, for an upgrade, what selling the old one should bring in; RANGE only suggests selling once your savings and that sale cover it. The home goal is your wishlist added up, and says when each item fits. Emergency fills alongside.
-  - **Plan**: the current stretch and the next payday (you set the date), where the money should sit, the salary split, bills (a loan drops off after its last month), your numbers, Fuliza and your one-tap spends. The split only opens once you log a salary, which starts a new stretch.
+  - **Plan**: the current stretch and the next payday (you set the date), where the money should sit, the salary split, bills (a loan drops off after its last month), your numbers, Fuliza and your one-tap spends. Logging a salary starts a new stretch and opens the **salary walk-through** (`#/payday`): when it runs to, bills, everyday money, goals by what they buy, then a list of what to move in M-Pesa and Ziidi. A salary that lands five or more days early can count from the usual payday, so the days before it still use what was left. **Try the steps now** runs it as a practice and saves nothing.
   - **Wishlist**: things to buy with prices, in order, with a 72-hour cooling-off before Bought lights up.
   - **Month**: money in, spent, into goals, the share kept, spending by category and money in by source.
   - **Big one-offs** stay out of the week and use spare money first. Once that's gone, the daily amount drops until payday. The form shows the effect before you save, and you can pay from a goal instead.
@@ -24,10 +24,11 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
   - **Transcripts**: on any saved card, **Listen while it plays** records the embedded video as it plays (the laptop shares the tab's sound; the phone listens through the microphone, so play it out loud), or **Upload the video** file (sound plus a dozen stills from across the clip). Gemini writes the transcript, the steps it teaches and a tip, and those feed the suggestions, prep sheets and Ask RANGE. Uploaded files stay on the device (not synced or backed up); **Free … MB** removes the file and keeps the transcript. Sound is read up to 5 minutes.
 - **Capture**: type or speak from anywhere with the + button, or press `N` on the laptop. One clear entry saves straight away with **Undo**. Several things at once ("450 lunch, gym 45 minutes, call the bank tomorrow"), or something RANGE isn't sure about, go to a short check screen first. Money lines become spends or money in, links can go to the skill library or a board, and a pasted M-Pesa text opens the M-Pesa check.
 - **Share to RANGE** (Android): once installed, RANGE shows up in the share sheet of Instagram, TikTok, Pinterest and YouTube. Pick the skill library, a board's moodboard, or a new board. If it doesn't show up after an update, remove RANGE from the home screen and install it again.
-- **Ask RANGE**: Gemini answers from your own records only. The names of people in your check-ins are swapped for "Person 1", "Person 2" before saved records are sent, and put back in the answer. Voice notes and video sound are sent as recorded. (Renters and gear owners will join that list when bookings arrive.) A rule-based briefing still works offline.
+- **Ask RANGE**: the running mascot floats over every screen except Wake (it tucks away while you scroll down). Claude answers from your own records, follow-ups included, and knows which screen you're on. It can suggest new tasks, or a new order for your goals or wishlist; nothing changes until you approve it, and **Undo** takes it back. On a wide laptop window the chat sits beside the screen. The names of people in your check-ins are swapped for "Person 1", "Person 2" before anything is sent, and put back in the answer. Chats sync to your own Supabase project, go 30 days after their last message (the next time RANGE opens), and stay out of backups. It pauses for the month at KES 650 of use. (Renters and gear owners will join the name list when bookings arrive.)
+- **Week warning**: once 80% of the week's money is gone with two or more days to come, the spend form says so before you save.
 - **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
 - **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics, plus up to 8 of your own (any words: a team, a camera, a director), read from Google News.
-- **Review**: week, month and quarter, covering how the week went against your targets, then a few short questions. **Money in detail** folds out for days under the cap, where it went, habits, goals and tips worked out from your own numbers. "Draft with AI" gets the same numbers.
+- **Review**: week, month and quarter, covering how the week went against your targets, then a few short questions. **Money in detail** folds out for days under the cap, where it went, habits, goals and tips worked out from your own numbers. "Draft with AI" gives Claude the same numbers.
 - **You**: training (court counts by itself), habits and sleep, and check-ins with people.
 - **Reminders**: 8 AM to plan the day, 8 PM to close it, and the day before a bill is due, with RANGE closed. See the setup below.
 
@@ -57,7 +58,7 @@ npm run build    # type-check and production build into dist/
 
 ## First-time setup in the app
 
-1. **Settings → AI**: paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). It's stored only on that device and is never included in backups.
+1. **Settings → Voice and video**: paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). It writes down voice notes, listens to saved videos and drafts shot lists. It's stored only on that device and is never included in backups. Ask RANGE needs its own setup, below.
 2. **Settings → Day**: set wake and court times, then **Add wake and court alarms to my calendar** (.ics). Web apps can't ring exact alarms while closed, so the calendar handles them.
 3. **Settings → Timer alerts**: turn them on to hear when the one-thing timer ends while RANGE is open.
 4. **Settings → Your data**: tap **Keep my data safe** so the browser doesn't clear storage.
@@ -68,7 +69,7 @@ On the laptop, open Google Calendar → **Settings** → click your calendar und
 
 ## Online helpers
 
-`api/calendar.ts`, `api/feeds.ts`, `api/pin.ts`, `api/oembed.ts` and `api/push.ts` run as Vercel Functions. They exist because browsers can't read calendar files or news feeds from other sites directly. The calendar function only fetches Google Calendar secret links; the feeds function only fetches the sources listed in it plus Google News searches for your own interests; the pin function only follows `pin.it` short links to the Pinterest pin they point at; the oembed function only asks TikTok, YouTube, Vimeo and Pinterest for the public title of a link on their own domain (Instagram has no public one, so your note is what RANGE goes by). The push function passes an already signed reminder on to the browser makers' own push services and refuses any other address. None can be used as an open proxy. Run `npm run check:api` to type-check them.
+`api/calendar.ts`, `api/feeds.ts`, `api/pin.ts`, `api/oembed.ts`, `api/push.ts` and `api/ask.ts` run as Vercel Functions. They exist because browsers can't read calendar files or news feeds from other sites directly. The calendar function only fetches Google Calendar secret links; the feeds function only fetches the sources listed in it plus Google News searches for your own interests; the pin function only follows `pin.it` short links to the Pinterest pin they point at; the oembed function only asks TikTok, YouTube, Vimeo and Pinterest for the public title of a link on their own domain (Instagram has no public one, so your note is what RANGE goes by). The push function passes an already signed reminder on to the browser makers' own push services and refuses any other address. The ask function answers only the account in `RANGE_OWNER`. None can be used as an open proxy. Run `npm run check:api` to type-check them.
 
 ## Sync the phone and laptop (Supabase, free)
 
@@ -80,6 +81,15 @@ On the laptop, open Google Calendar → **Settings** → click your calendar und
 6. On the other device: paste the same URL and key, **Connect → Sign in** with the same email and password, then **Use the cloud copy**.
 
 After that, changes sync on open, every minute while the app is open, and a few seconds after each edit. Offline edits wait and sync when you're back online. If both devices change the same thing, the latest edit wins. Free Supabase projects pause after about a week with no use. Opening RANGE counts as use, and you can resume a paused project from the dashboard.
+
+## Set up Ask RANGE (Claude)
+
+Set up Sync first: it's how the server knows the question is yours. Then, in Vercel, open the project → **Settings → Environment Variables** and add two, for Production and Preview:
+
+- `ANTHROPIC_API_KEY`: a key from the Claude Console. Mark it Sensitive. It never reaches your devices.
+- `RANGE_OWNER`: copy it from RANGE, **Settings → Assistant**. It names your Supabase project and account, so nobody else can use the key.
+
+Redeploy, then tap **Check again** in Settings. `api/ask.ts` sets aside the most a question could cost before asking, then records the real figure in your own `range_records` table, and stops at KES 650 a month (counted at KES 130 to the dollar). If it can't read the total it doesn't ask. That total sits in your own table, which your own sign-in can edit, so a monthly spend limit in the Claude Console is a good second stop. Quick questions use Claude Haiku 5.5; harder ones and Review drafts use Claude Sonnet 5.6.
 
 ## Reminders with RANGE closed
 
@@ -93,7 +103,7 @@ The database checks every five minutes and sends each reminder once a day at mos
 
 ## Keys (laptop)
 
-`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ideas, Money, Studio, You, Review, Interests, Ask RANGE, Settings) · `Ctrl+Enter` save a capture
+`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ideas, Money, Studio, You, Review, Interests, Settings) · `Ctrl+Enter` save a capture
 
 ## Later
 

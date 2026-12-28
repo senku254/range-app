@@ -2,17 +2,17 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKitOn, getKV } from '../db'
 import { kes, num, vibrate, ymd } from '../lib'
-import { shortDay } from '../life'
+import { parseYmd, shortDay } from '../life'
 import {
-  CATEGORIES, DEFAULT_PLAN, KIT_POTS, SOURCES, envelope, getCurrentGoal, getIncomeTo, getMoneyLeft, getPayeeCats, getPlan, getPresets, guessCategory, importMpesa,
-  knownCodes, oneOffEffect, parseMpesa, potBalance, rememberPayee, routeIncome, startPeriod, txKey, type Balance, type Category, type ImportRow, type Preset, type Source,
+  CATEGORIES, DEFAULT_PLAN, KIT_POTS, SOURCES, envelope, getCurrentGoal, getIncomeTo, getMoneyLeft, getPayeeCats, getPeriod, getPlan, getPresets, guessCategory, importMpesa,
+  knownCodes, oneOffEffect, parseMpesa, potBalance, rememberPayee, routeIncome, startPeriod, txKey, isEveryday, weekWarning, weekWarningLine, weekWarningNow, type Balance, type Category, type ImportRow, type Preset, type Source, type WeekWarning,
 } from '../money'
-import { Check } from '../ui/bits'
+import { Check, Icon } from '../ui/bits'
 import { Sheet } from '../ui/sheet'
 import { toast } from '../ui/toast'
 
 export type LogMode = 'spend' | 'income' | 'move' | 'mpesa'
-export interface LogInit { mode?: LogMode; text?: string; amount?: number; note?: string; category?: Category; big?: boolean; potId?: string; captureId?: number }
+export interface LogInit { mode?: LogMode; text?: string; amount?: number; note?: string; category?: Category; big?: boolean; potId?: string; captureId?: number; source?: Source }
 
 /** Opens the money sheet from anywhere: Today, Money, the share sheet. */
 export const openMoneyLog = (init: LogInit = {}) => dispatchEvent(new CustomEvent<LogInit>('range:money-log', { detail: init }))
@@ -22,9 +22,21 @@ export async function logPreset(p: Preset) {
   if (!p.amount) { openMoneyLog({ mode: 'spend', note: p.label, category: p.category }); return false }
   const id = await db.money.add({ kind: 'spent', amount: p.amount, note: p.label, payee: p.label, category: p.category, preset: p.label, alt: p.alt, date: ymd(), createdAt: Date.now() })
   vibrate(25)
-  toast(`${p.label}, KES ${kes(p.amount)} logged`, () => db.money.delete(id))
+  const warn = await weekWarningNow().catch(() => null)
+  toast(`${p.label}, KES ${kes(p.amount)} logged.${warn ? ` ${weekWarningLine(warn)}` : ''}`.replace(/\.$/, ''), () => db.money.delete(id))
   return true
 }
+
+/** After a salary: the walk-through, or Plan when it was the second part of one that's already split. */
+const toSplit = async () => { location.hash = (await getPeriod()).split ? '#/money/plan' : '#/payday' }
+
+const dayName = (d: string) => parseYmd(d).toLocaleDateString('en-GB', { weekday: 'long' })
+const Warning = ({ w }: { w: WeekWarning }) => (
+  <div className="warnbox"><Icon name="warn" size={22} color="#FF9A52" sw={2} /><span>
+    <b>{w.left < 0 ? `This takes the week KES ${kes(-w.left)} over its ${kes(w.cap)}.` : `This takes you to ${kes(w.spent)} of ${kes(w.cap)} this week.`}</b>
+    <span style={{ display: 'block' }}>{w.left > 0 ? `That leaves KES ${kes(w.left)} for ${dayName(w.from)} to ${dayName(w.to)}, about ${kes(w.perDay)} a day.` : `Nothing is left for ${dayName(w.from)} to ${dayName(w.to)}.`}</span>
+  </span></div>
+)
 
 const TITLES: Record<LogMode, string> = { spend: 'Log a spend', income: 'Money in', move: 'Move money', mpesa: 'From spending money' }
 
@@ -102,6 +114,9 @@ function SpendForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
     vibrate(30); toast(`${note.trim() || category}, KES ${kes(n)} logged`, () => db.money.delete(id)); onDone()
   }
   const after = env && !big && date === today ? env.safe - n : null
+  // The week as it would stand with this spend in it.
+  const entry = { kind: 'spent' as const, amount: n, note, category, big, date, createdAt: 0 }
+  const warn = env && week && left && n > 0 && isEveryday(entry) && date >= env.days[0] ? weekWarning(envelope([...week, entry], plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today, left.daily)) : null
   return (
     <form onSubmit={save} className="stack" style={{ gap: 14 }}>
       {!!presets?.length && (
@@ -132,7 +147,8 @@ function SpendForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
         {big && !potId && n > 0 && left && left.balance === undefined && <Effect title="RANGE can’t tell what this does yet." sub="Type your balance under Money left, at the bottom of Money, and you’ll see it here." />}
         {pot && n > 0 && <Effect title={n > pot.balance ? `${pot.name} is KES ${kes(n - pot.balance)} short.` : `Your daily amount doesn’t change.`} sub={n > pot.balance ? `It holds KES ${kes(pot.balance)} now.` : `${pot.name} will have KES ${kes(pot.balance - n)} left.`} />}
       </div>
-      {after !== null && n > 0 && <div className="small" style={{ color: after < 0 ? 'var(--red)' : 'var(--muted)' }}>{after < 0 ? `That puts today KES ${kes(-after)} over. The rest of the week tightens to match.` : `KES ${kes(after)} still safe to spend today after this.`}</div>}
+      <div role="status">{warn && <Warning w={warn} />}</div>
+      {!warn && after !== null && n > 0 && <div className="small" style={{ color: after < 0 ? 'var(--red)' : 'var(--muted)' }}>{after < 0 ? `That puts today KES ${kes(-after)} over. The rest of the week tightens to match.` : `KES ${kes(after)} still safe to spend today after this.`}</div>}
       <button className="btn primary cut stamp" style={{ height: 56, fontSize: 16 }} disabled={!n}>Log KES {n ? kes(n) : '0'}</button>
     </form>
   )
@@ -146,7 +162,7 @@ function IncomeForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
   const today = ymd()
   const pots = usePots()
   const [amount, setAmount] = useState(init.amount ? String(init.amount) : '')
-  const [source, setSource] = useState<Source>('gig')
+  const [source, setSource] = useState<Source>(init.source ?? 'gig')
   const [note, setNote] = useState(init.note ?? '')
   const [date, setDate] = useState(today)
   const [route, setRoute] = useState(true)
@@ -164,7 +180,7 @@ function IncomeForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
     // It came from an inbox note, which is sorted now that the money is logged.
     if (init.captureId) await db.captures.update(init.captureId, { filed: true, filedTo: 'Money' })
     vibrate([30, 40, 30]); onDone()
-    if (source === 'salary') location.hash = '#/money/plan'
+    if (source === 'salary') await toSplit()
   }
   return (
     <form onSubmit={save} className="stack" style={{ gap: 14 }}>
@@ -175,7 +191,7 @@ function IncomeForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
       <label className="stack" style={{ gap: 6 }}><span className="label">Note</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={source === 'gig' ? 'Poster for a client' : source === 'commission' ? 'Brokered day, 2 lights' : ''} /></label>
       <label className="stack" style={{ gap: 6 }}><span className="label">Date</span><input className="input" type="date" value={date} max={today} onChange={(e) => setDate(e.target.value || today)} /></label>
       {moves.length > 0 && <Toggle on={route} onClick={() => setRoute(!route)} title={moves.map((m) => `KES ${kes(m.amount)} to ${potName(m.goalId)}`).join(' · ')} sub={moves.map((m) => m.why).join(' · ')} />}
-      {source === 'salary' && <p className="small" style={{ margin: 0 }}>This starts a new stretch to the next payday. RANGE opens Plan so you can split it.</p>}
+      {source === 'salary' && <p className="small" style={{ margin: 0 }}>Next, RANGE walks you through where it goes: bills, everyday money, then your goals.</p>}
       <button className="btn primary cut stamp" style={{ height: 56, fontSize: 16 }} disabled={!n}>Log KES {n ? kes(n) : '0'} in</button>
     </form>
   )
@@ -237,8 +253,10 @@ function MpesaForm({ text, onDone }: { text: string; onDone: () => void }) {
   const set = (key: string, p: Partial<ImportRow>) => setEdits({ ...edits, [key]: { ...edits[key], ...p } })
   const count = rows.filter((r, i) => !dupes[i] && (r.as !== 'skip' || r.tx.fuliza)).length
   const save = async () => {
-    await importMpesa(rows.filter((_, i) => !dupes[i]))
+    const mine = rows.filter((_, i) => !dupes[i])
+    await importMpesa(mine)
     vibrate([30, 40, 30]); onDone()
+    if (mine.some((r) => r.as === 'income' && r.source === 'salary')) await toSplit()
   }
   return (
     <div className="stack" style={{ gap: 14 }}>

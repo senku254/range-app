@@ -59,6 +59,15 @@ export interface IdeaItem { id?: number; ideaId: number; kind: IdeaItemKind; url
  */
 export interface Save { id?: number; url: string; title: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; autoSkills?: string[]; tried: number[]; transcript?: string; lesson?: string; media?: Blob; mediaName?: string; poster?: string; createdAt: number }
 
+/** A change the assistant suggested. Nothing happens until you approve it. */
+export type Suggestion = { title: string; state: 'open' | 'done' | 'no' } & (
+  | { kind: 'tasks'; tasks: { title: string; date: string }[] }
+  | { kind: 'wishlist_order'; ids: number[] }
+  | { kind: 'goal_order'; ids: string[] })
+export interface ChatMessage { who: 'me' | 'range'; text: string; at: number; from?: string[]; suggestions?: Suggestion[] }
+/** One conversation with the assistant. It goes 30 days after its last message. */
+export interface Chat { id?: number; createdAt: number; updatedAt: number; messages: ChatMessage[] }
+
 /** Fields that never leave the device: voice notes, uploaded videos and stills taken from them. */
 const DEVICE_ONLY = ['audio', 'media', 'poster'] as const
 /** Tables that can hold device-only fields. */
@@ -101,6 +110,7 @@ class RangeDB extends Dexie {
   ideas!: Table<Idea, number>
   ideaItems!: Table<IdeaItem, number>
   saves!: Table<Save, number>
+  chats!: Table<Chat, number>
   constructor() {
     super('range')
     this.version(1).stores({
@@ -141,11 +151,18 @@ class RangeDB extends Dexie {
     this.version(5).stores({
       money: '++id, date, kind, goalId, createdAt, code',
     })
+    // v6: conversations with the assistant
+    this.version(6).stores({
+      chats: '++id, updatedAt',
+    })
   }
 }
 export const db = new RangeDB()
 // A newer RANGE opened in another window or tab: let go of the database so it can upgrade, then reload into it.
 db.on('versionchange', () => { db.close(); location.reload() })
+
+/** Conversations go 30 days after their last message. With Sync on, the cloud copy goes with them. */
+export const dropOldChats = () => db.chats.where('updatedAt').below(Date.now() - 30 * 86400_000).delete()
 
 export async function getKV<T>(key: string, fallback: T): Promise<T> {
   const r = await db.kv.get(key)
@@ -258,6 +275,8 @@ export async function ensureSeed() {
 export async function exportAll() {
   const out: Record<string, unknown[]> = {}
   for (const t of db.tables) {
+    // Conversations last 30 days, so they don't go into a file that lasts longer.
+    if (t.name === 'chats') continue
     const rows = await t.toArray()
     out[t.name] = rows.map((r) => {
       const c = stripDeviceOnly(r as Record<string, unknown>)

@@ -82,6 +82,21 @@ export function envelope(entries: MoneyEntry[], dailyCap: number, today = ymd(),
 /** Amber at 80% of the week, red past it. */
 export const envTone = (pct: number) => pct >= 1 ? 'var(--red)' : pct >= 0.8 ? 'var(--orange)' : 'var(--bone)'
 
+export interface WeekWarning { spent: number; cap: number; left: number; days: number; from: string; to: string; perDay: number }
+/** What to say when 80% of the week's money is gone with two or more days still to come after today. Null when there's nothing to warn about. */
+export function weekWarning(e: Envelope): WeekWarning | null {
+  const days = e.daysLeft - 1
+  if (days < 2 || !e.spent || e.pct < 0.8) return null
+  return { spent: e.spent, cap: e.weekCap, left: e.left, days, from: e.days[7 - days], to: e.days[6], perDay: Math.max(0, Math.floor(e.left / days)) }
+}
+/** The same warning in one line, for a toast. */
+export const weekWarningLine = (w: WeekWarning) => w.left < 0 ? `This week is KES ${Math.round(-w.left).toLocaleString('en-KE')} over.` : `This week is at ${Math.round(w.spent).toLocaleString('en-KE')} of ${Math.round(w.cap).toLocaleString('en-KE')}.`
+/** The warning as it stands now, for spends logged in one tap. */
+export async function weekWarningNow(today = ymd()) {
+  const [entries, plan, left] = await Promise.all([db.money.where('date').aboveOrEqual(ymd(addDays(parseYmd(today), -8))).toArray(), getPlan(), getMoneyLeft(today)])
+  return weekWarning(envelope(entries, plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today, left.daily))
+}
+
 /* ───────────── pots ───────────── */
 
 export const potBalance = (entries: MoneyEntry[], id: string) =>
@@ -276,6 +291,37 @@ export function salaryThatCovers(need: number, plan: MoneyPlan, nextPayday: stri
   return null
 }
 
+/** One thing a goal is saving for. `toGo` counts everything above it in the list too, since those are bought first. */
+export interface Buy { name: string; price?: number; toGo?: number; month?: string | null }
+/** What a goal buys, in order, and the salary that covers each. A goal without a wishlist is one thing: itself. */
+export function buyPlan(g: Goal, balance: number, board: BoardItem[], plan: MoneyPlan, nextPayday: string): Buy[] {
+  const need = goalToSave(g, board)
+  const items = g.wish ? wishFor(g, board).map((w) => ({ name: w.name, price: w.price, cost: w.price })) : [{ name: g.name, price: g.target ?? undefined, cost: need ?? undefined }]
+  let sum = -(g.wish ? g.sell ?? 0 : 0)
+  return items.map(({ name, price, cost }) => {
+    if (cost === undefined || !price) return { name }
+    sum += cost
+    const toGo = Math.max(0, sum - balance)
+    return { name, price, toGo, month: toGo ? salaryThatCovers(toGo, plan, nextPayday) : undefined }
+  })
+}
+
+const listOf = (a: string[]) => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`
+/** What putting `amount` into a goal gets you, by name: "Covers Bedsheets, with KES 8,500 toward the Fridge". */
+export function whatItBuys(g: Goal, balance: number, amount: number, board: BoardItem[]): string {
+  const fmt = (n: number) => Math.round(n).toLocaleString('en-KE')
+  if (amount <= 0) return ''
+  if (!g.wish) { const need = goalToSave(g, board); return need ? `Brings it to ${fmt(balance + amount)} of ${fmt(need)}` : '' }
+  let have = balance + (g.sell ?? 0) + amount
+  const got: string[] = []
+  for (const w of wishFor(g, board)) {
+    if (!w.price) continue
+    if (have < w.price) return `${got.length ? `Covers ${listOf(got)}` : ''}${have > 0 ? `${got.length ? ', with ' : ''}KES ${fmt(have)} toward ${w.name} (${fmt(w.price)})` : ''}`
+    have -= w.price; got.push(w.name)
+  }
+  return got.length ? `Covers ${listOf(got)}` : ''
+}
+
 /* ───────────── income routing ───────────── */
 
 export interface Move { goalId: string; amount: number; why: string }
@@ -415,7 +461,7 @@ const CAT_RULES: [RegExp, Category][] = [
   [/fuliza|transaction cost|\bfee\b|charge/i, 'Fees'],
   [/uber|bolt|little cab|boda|matatu|\bfare\b|sacco|petrol|fuel|parking|taxi|\bbus\b|shell|rubis|total energies/i, 'Transport'],
   [/airtime|bundle|\bdata\b|okoa/i, 'Airtime and data'],
-  [/kplc|token|water|zuku|faiba|wifi|internet|netflix|spotify|showmax|dstv|gotv|\brent\b|subscription|youtube premium|icloud|adobe/i, 'Bills'],
+  [/\bloan\b|kplc|token|water|zuku|faiba|wifi|internet|netflix|spotify|showmax|dstv|gotv|\brent\b|subscription|youtube premium|icloud|adobe/i, 'Bills'],
   [/naivas|quickmart|carrefour|chandarana|cleanshelf|java|kfc|chicken|pizza|caf[eé]|restaurant|hotel|lunch|breakfast|dinner|snack|juice|bread|food|eatery|coffee|artcaffe|supermarket|mutura|chapati|githeri|fries/i, 'Food'],
   [/\bbar\b|club|lounge|cinema|imax|beer|drinks|event|ticket|concert/i, 'Going out'],
   [/household|soap|detergent|\bgas\b|utensil|furniture|mattress|duvet|sheets|fridge|microwave|hardware/i, 'Household'],
@@ -580,20 +626,27 @@ export async function importMpesa(rows: ImportRow[]) {
 
 /**
  * Marks a bill paid: logs it as a Bills spend (unless the bill is set not to, because its M-Pesa text logs it)
- * and moves it to its next date, or removes a one-off or a finished loan.
+ * and moves it to its next date, or removes a one-off or a finished loan. Returns the id of what it logged.
  */
 export async function payBill(b: Bill, today = ymd()) {
-  if (b.logToMoney !== false) await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, payee: b.name, category: 'Bills', date: today, createdAt: Date.now() })
+  const id = b.logToMoney === false ? undefined : await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, payee: b.name, category: 'Bills', date: today, createdAt: Date.now() })
   const day = b.day ?? parseYmd(b.due).getDate()
   const next = nextDue(b.due, b.cadence, day)
   if (b.cadence === 'once' || (b.ends && next > b.ends)) await db.bills.delete(b.id!)
   else await db.bills.update(b.id!, { due: next, day })
+  return id
 }
 
 export const COOL_OFF_MS = 72 * 3600 * 1000
 export const coolingLeft = (w: BoardItem, now = Date.now()) => Math.max(0, (w.addedAt ?? 0) + COOL_OFF_MS - now)
 
-/* ───────────── facts for Today, the briefing and Ask RANGE ───────────── */
+/* ───────────── facts for Ask RANGE ───────────── */
+
+/** The orders the assistant can suggest changing: `w1` and `g1` in its records are the first of each. */
+export async function orderRefs() {
+  const [goals, board] = await Promise.all([db.goals.toArray(), db.board.toArray()])
+  return { goals: queueOf(goals), wishes: board.filter((b) => b.status === 'next').sort((a, b) => a.order - b.order) }
+}
 
 export async function moneySnapshot() {
   const today = ymd()
@@ -613,7 +666,33 @@ export async function moneySnapshot() {
     const sum = (k: string) => rows.filter((r) => r.kind === k).reduce((a, b) => a + b.amount, 0)
     return `${mo}: earned ${sum('earned')}, spent ${sum('spent')}, moved to goals ${sum('saved')}. Spending by category: ${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${c} ${v}`).join(', ') || 'none'}`
   })
+  const { goals: line, wishes } = await orderRefs()
+  const warn = weekWarning(env)
+  const perPayday = plan ?? DEFAULT_PLAN
+  const longDay = (d: string) => parseYmd(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+  const salaryOf = (mo: string) => `${parseYmd(`${mo}-01`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })} salary`
+  const saved = now ? potBalance(all, now.id) : 0
+  const buys = now ? buyPlan(now, saved, board, perPayday, left.period.next) : []
+  const next = buys.find((b) => b.toGo === undefined || b.toGo > 0)
+  const buyLine = (b: Buy) => b.toGo === undefined ? `${b.name}: no price typed in yet` : `${b.name}, KES ${b.price}: ${b.toGo ? `KES ${b.toGo} still to save, counting what's above it. ${b.month ? `The ${salaryOf(b.month)} covers it` : 'No salary covers it yet'}` : 'there is enough for it now'}`
+  // "Other" says nothing by itself, so each spend in it goes along with what it was called.
+  const others = entries.filter((m) => m.kind === 'spent' && (m.category ?? 'Other') === 'Other').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40)
+  const first = all.reduce((a, m) => m.kind === 'spent' && m.date < a ? m.date : a, today)
+  const lastPay = all.filter((m) => m.kind === 'earned' && m.source === 'salary').sort((a, b) => a.date.localeCompare(b.date)).at(-1)
   return {
+    ...(now && {
+      nextToBuy: next ? `${buyLine(next)}. ${now.wish ? `It's paid from ${now.name}, which holds KES ${saved}.` : `KES ${saved} is saved.`}` : `Nothing is waiting in ${now.name}.`,
+      ...(now.wish && { buyingInOrder: buys.map(buyLine) }),
+      nextSalaryDoes: `KES ${goalMonthly(perPayday, left.period.next.slice(0, 7))} of the salary on ${longDay(left.period.next)} is meant for ${now.name}. ${whatItBuys(now, saved, goalMonthly(perPayday, left.period.next.slice(0, 7)), board)}`,
+    }),
+    parkedForLater: board.filter((b) => b.status === 'later').map((b) => `${b.name}${b.price ? ` KES ${b.price}` : ''}`),
+    salary: `${lastPay ? `The last one logged is KES ${lastPay.amount} on ${longDay(lastPay.date)}. ` : ''}The current budget runs from ${longDay(left.period.start)} to payday on ${longDay(left.period.next)}. A salary can come before the day its budget starts; until then the person spends what was left from the one before. So none in between isn't a missing payment.`,
+    spendsLoggedSince: `${longDay(first)}. Any month before or around that is only partly recorded.`,
+    insideOther: others.map((m) => `${m.date} KES ${m.amount} ${m.note.trim() || '(no label)'}${m.big ? ' [big one-off]' : ''}`),
+    goalPerPayday: `KES ${perPayday.goal} goes into the current goal from each salary, KES ${perPayday.goalStep.amount} from ${perPayday.goalStep.from} on. Gigs and what's left on Sundays go there too.`,
+    goalOrder: line.map((g, i) => `g${i + 1} ${g.name}`),
+    wishlistOrder: wishes.map((w, i) => `w${i + 1} ${w.name}${w.price ? ` KES ${w.price}` : ' (no price yet)'}${w.potId ? ` from ${pots.find((p) => p.id === w.potId)?.name ?? w.potId}` : ''}`),
+    ...(warn && { weekWarning: `KES ${warn.spent} of ${warn.cap} is gone with ${warn.days} days to come after today.` }),
     plan: plan ? `Salary KES ${plan.salary}. This stretch started ${left.period.start}; the next payday is expected ${left.period.next}. Daily cap KES ${plan.dailyCap}, so KES ${plan.dailyCap * 7} a week. Big one-offs come out of spare money; once that's gone the daily amount drops.` : 'Money plan not set up yet.',
     thisWeek: `Spent KES ${env.spent} of ${env.weekCap} this week (Mon to Sun). Safe to spend today: KES ${env.safe}. Days left: ${env.daysLeft}.`,
     moneyLeft: left.balance === undefined ? 'No balance typed in yet.' : `KES ${left.balance} in M-Pesa and unlocked Ziidi. Before payday: bills ${left.bills.reduce((a, b) => a + b.amount, 0)}, family ${left.family}, everyday ${left.everyday}. ${left.spare >= 0 ? `Spare: ${left.spare}` : `Short by ${-left.spare}, so the daily amount is ${left.daily}`}.`,
