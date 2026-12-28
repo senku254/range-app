@@ -1,16 +1,20 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKitOn, getKV, setKV, type MoneyEntry } from '../db'
 import { addDays, kes, num, vibrate, ymd } from '../lib'
-import { daysBetween, monthOf, parseYmd, shortDay, weekDays } from '../life'
+import { daysBetween, parseYmd, shortDay, weekDays } from '../life'
 import {
-  billsDue, currentGoal, getPeriod, guessPayday, potBalance, splitSalary, whatItBuys,
+  billsDue, currentGoal, getPlan, guessPayday, potBalance, splitSalary, whatItBuys,
   type Balance, type MoneyLeft, type MoneyPlan, type PayPeriod,
 } from '../money'
 import { Seg } from '../ui/bits'
 import { toast } from '../ui/toast'
+import { openMoneyLog } from './MoneyLog'
 
 /* The pieces of Money that run from one payday to the next. */
+
+/** Opens Money in, set to a salary at your usual amount. */
+export const logSalary = async () => openMoneyLog({ mode: 'income', source: 'salary', amount: (await getPlan())?.salary })
 
 export const Row = ({ label, note, value, strong, hot }: { label: string; note?: string; value: string; strong?: boolean; hot?: boolean }) => (
   <div className="kv" style={{ padding: '8px 0' }}>
@@ -88,7 +92,7 @@ export function PeriodCard({ left }: { left: MoneyLeft }) {
     <div className="card">
       <Seg pct={Math.min(100, left.dayNo / left.length * 100)} h={10} />
       <p className="body" style={{ margin: '10px 0 0' }}>{late ? `Payday was expected on ${shortDay(next)}. Log the salary when it lands, or change the date.` : `Day ${left.dayNo} of ${left.length}. ${away === 0 ? 'Payday is today.' : `Next payday in ${away} day${away === 1 ? '' : 's'}.`}`}</p>
-      {edit ? <PeriodForm period={left.period} onDone={() => setEdit(false)} /> : <button className="btn sm" style={{ marginTop: 14 }} onClick={() => setEdit(true)}>Change payday</button>}
+      {edit ? <PeriodForm period={left.period} onDone={() => setEdit(false)} /> : <div className="row" style={{ gap: 8, marginTop: 14 }}>{away <= 0 && left.period.split && <button className="btn sm light" onClick={logSalary}>Log the salary</button>}<button className="btn sm" onClick={() => setEdit(true)}>Change payday</button></div>}
     </div>
   )
 }
@@ -123,66 +127,35 @@ export function WhereItSits({ left, weekLeft, goals }: { left: MoneyLeft; weekLe
   )
 }
 
-/**
- * The salary, divided up. Before it lands this is only a preview; the button comes with the salary you log.
- * Goals get their entries when you tap it, and everything else stays in the balance until it's spent.
- */
+/** A salary that's in and hasn't been split yet. */
+export const SplitReady = () => (
+  <div className="card">
+    <p className="body" style={{ margin: '0 0 14px' }}>Bills first, then everyday money, then what you’re saving for. It takes about a minute.</p>
+    <a className="btn primary cut stamp block" style={{ height: 56 }} href="#/payday">Decide where it goes</a>
+  </div>
+)
+
+/** How the next salary would be divided up. The real thing opens when you log one. */
 export function SplitCard({ entries, plan, left }: { entries: MoneyEntry[]; plan: MoneyPlan; left: MoneyLeft }) {
   const bills = useLiveQuery(() => db.bills.toArray(), [])
   const goals = useLiveQuery(() => db.goals.orderBy('order').toArray(), [])
   const board = useLiveQuery(() => db.board.toArray(), [])
   const kitOn = useLiveQuery(() => getKitOn(), [])
-  const [edits, setEdits] = useState<Record<string, string>>({})
-  const busy = useRef(false)
   if (!bills || !goals || !board || kitOn === undefined) return <div className="card" style={{ minHeight: 320 }} aria-busy="true" />
-  const { period } = left
-  const landed = !period.split
-  const start = landed ? period.start : period.next
-  const next = landed ? period.next : guessPayday(period.next, plan.payday)
-  const salaryIn = entries.filter((m) => m.kind === 'earned' && m.source === 'salary' && m.date >= period.start).reduce((a, b) => a + b.amount, 0)
-  const salary = landed && salaryIn ? salaryIn : plan.salary
-  const paid = landed ? entries.filter((m) => m.kind === 'spent' && m.category === 'Bills' && !m.potId && m.date >= start).reduce((a, b) => a + b.amount, 0) : 0
-  const { lines, rest } = splitSalary({ plan, bills: billsDue(bills, next, landed ? '' : start), paid, goals, goal: currentGoal(goals, entries, board), kitOn, start, next, salary })
-  const amountOf = (l: typeof lines[number]) => landed && l.goalId && edits[l.key] !== undefined ? num(edits[l.key]) : l.amount
-  // The goal's share by what it gets you, and it follows the amount as you change it.
+  const start = left.period.next, next = guessPayday(start, plan.payday)
   const goal = currentGoal(goals, entries, board)
-  const noteOf = (l: typeof lines[number]) => [l.note, goal && l.goalId === goal.id && whatItBuys(goal, potBalance(entries, goal.id), amountOf(l), board)].filter(Boolean).map((t) => String(t).replace(/\.$/, '')).join('. ') || undefined
-  const over = rest + lines.reduce((a, l) => a + l.amount - amountOf(l), 0)
-  const split = async () => {
-    if (busy.current) return
-    busy.current = true
-    try {
-      const createdAt = Date.now(), ids: number[] = []
-      await db.transaction('rw', db.money, db.kv, async () => {
-        // Checked again inside, so a second tap or the other device can't split the same salary twice.
-        const now = await getPeriod()
-        if (now.split || now.start !== period.start) return
-        for (const l of lines) if (l.goalId && amountOf(l) > 0) ids.push(await db.money.add({ kind: 'saved', amount: amountOf(l), goalId: l.goalId, note: `From ${monthOf(start)}’s salary`, date: ymd(), createdAt }))
-        await setKV('payPeriod', { start: now.start, next: now.next, split: true } satisfies PayPeriod)
-      })
-      vibrate([30, 40, 30, 40, 60])
-      toast('Salary split', () => db.transaction('rw', db.money, db.kv, async () => { await db.money.bulkDelete(ids); await setKV('payPeriod', period) }))
-    } finally { busy.current = false }
-  }
-  const toGoals = lines.filter((l) => l.goalId).reduce((a, l) => a + amountOf(l), 0)
+  const { lines, rest } = splitSalary({ plan, bills: billsDue(bills, next, start), goals, goal, kitOn, start, next, salary: plan.salary })
+  // The goal's share by what it gets you.
+  const noteOf = (l: typeof lines[number]) => [l.note, goal && l.goalId === goal.id && whatItBuys(goal, potBalance(entries, goal.id), l.amount, board)].filter(Boolean).join(' ') || undefined
   return (
     <div className="card">
       <div className="rows">
-        <Row strong label={landed && salaryIn ? 'Salary in' : 'Usual salary'} value={kes(salary)} />
-        {lines.map((l) => landed && l.goalId ? (
-          <label key={l.key} className="kv" style={{ padding: '8px 0' }}><span>{l.label}{noteOf(l) && <span className="small" style={{ display: 'block' }}>{noteOf(l)}</span>}</span>
-            <input className="input num" inputMode="numeric" value={edits[l.key] ?? String(l.amount)} onChange={(e) => setEdits({ ...edits, [l.key]: e.target.value })} style={{ width: 112, textAlign: 'right' }} /></label>
-        ) : <Row key={l.key} label={l.label} note={noteOf(l)} value={kes(l.amount)} />)}
-        <Row strong hot={over < 0} label={over < 0 ? 'Short by' : 'Left as spare'} value={kes(Math.abs(over))} />
+        <Row strong label="Usual salary" value={kes(plan.salary)} />
+        {lines.map((l) => <Row key={l.key} label={l.label} note={noteOf(l)} value={kes(l.amount)} />)}
+        <Row strong hot={rest < 0} label={rest < 0 ? 'Short by' : 'Left as spare'} value={kes(Math.abs(rest))} />
       </div>
-      {landed ? (
-        <>
-          <p className="small" style={{ margin: '10px 0 14px' }}>Next payday is set to {shortDay(period.next)}. If that’s wrong, change it first: the days in between decide the everyday money.</p>
-          <button className="btn primary cut stamp block" style={{ height: 56 }} onClick={split} disabled={over < 0 && toGoals > 0}>Split it</button>
-          {over < 0 && toGoals > 0 && <p className="small" style={{ margin: '10px 0 0', color: '#FF9A52' }}>That’s more than the salary. Put less into goals.</p>}
-          {toGoals > 0 && <p className="small" style={{ margin: '10px 0 0' }}>Then lock KES {kes(toGoals)} in Ziidi for your goals, and keep the rest there unlocked.</p>}
-        </>
-      ) : <p className="small" style={{ margin: '10px 0 0' }}>A preview for {shortDay(start)} to about {shortDay(next)}. Nothing is split until you log the salary under Money in.</p>}
+      <p className="small" style={{ margin: '10px 0 14px' }}>A preview for {shortDay(start)} to about {shortDay(next)}. When you log the salary, RANGE walks you through it.</p>
+      <a className="btn sm" href="#/payday">Try the steps now</a>
     </div>
   )
 }

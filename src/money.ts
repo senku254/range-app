@@ -626,14 +626,15 @@ export async function importMpesa(rows: ImportRow[]) {
 
 /**
  * Marks a bill paid: logs it as a Bills spend (unless the bill is set not to, because its M-Pesa text logs it)
- * and moves it to its next date, or removes a one-off or a finished loan.
+ * and moves it to its next date, or removes a one-off or a finished loan. Returns the id of what it logged.
  */
 export async function payBill(b: Bill, today = ymd()) {
-  if (b.logToMoney !== false) await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, payee: b.name, category: 'Bills', date: today, createdAt: Date.now() })
+  const id = b.logToMoney === false ? undefined : await db.money.add({ kind: 'spent', amount: b.amount, note: b.name, payee: b.name, category: 'Bills', date: today, createdAt: Date.now() })
   const day = b.day ?? parseYmd(b.due).getDate()
   const next = nextDue(b.due, b.cadence, day)
   if (b.cadence === 'once' || (b.ends && next > b.ends)) await db.bills.delete(b.id!)
   else await db.bills.update(b.id!, { due: next, day })
+  return id
 }
 
 export const COOL_OFF_MS = 72 * 3600 * 1000
@@ -677,7 +678,7 @@ export async function moneySnapshot() {
   // "Other" says nothing by itself, so each spend in it goes along with what it was called.
   const others = entries.filter((m) => m.kind === 'spent' && (m.category ?? 'Other') === 'Other').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40)
   const first = all.reduce((a, m) => m.kind === 'spent' && m.date < a ? m.date : a, today)
-  const salaryIn = all.filter((m) => m.kind === 'earned' && m.source === 'salary' && m.date >= left.period.start).reduce((a, b) => a + b.amount, 0)
+  const lastPay = all.filter((m) => m.kind === 'earned' && m.source === 'salary').sort((a, b) => a.date.localeCompare(b.date)).at(-1)
   return {
     ...(now && {
       nextToBuy: next ? `${buyLine(next)}. ${now.wish ? `It's paid from ${now.name}, which holds KES ${saved}.` : `KES ${saved} is saved.`}` : `Nothing is waiting in ${now.name}.`,
@@ -685,7 +686,7 @@ export async function moneySnapshot() {
       nextSalaryDoes: `KES ${goalMonthly(perPayday, left.period.next.slice(0, 7))} of the salary on ${longDay(left.period.next)} is meant for ${now.name}. ${whatItBuys(now, saved, goalMonthly(perPayday, left.period.next.slice(0, 7)), board)}`,
     }),
     parkedForLater: board.filter((b) => b.status === 'later').map((b) => `${b.name}${b.price ? ` KES ${b.price}` : ''}`),
-    salaryThisTime: salaryIn ? `KES ${salaryIn} logged since ${longDay(left.period.start)}.` : `No salary logged since ${longDay(left.period.start)}.`,
+    salary: `${lastPay ? `The last one logged is KES ${lastPay.amount} on ${longDay(lastPay.date)}. ` : ''}The current budget runs from ${longDay(left.period.start)} to payday on ${longDay(left.period.next)}. A salary can come before the day its budget starts; until then the person spends what was left from the one before. So none in between isn't a missing payment.`,
     spendsLoggedSince: `${longDay(first)}. Any month before or around that is only partly recorded.`,
     insideOther: others.map((m) => `${m.date} KES ${m.amount} ${m.note.trim() || '(no label)'}${m.big ? ' [big one-off]' : ''}`),
     goalPerPayday: `KES ${perPayday.goal} goes into the current goal from each salary, KES ${perPayday.goalStep.amount} from ${perPayday.goalStep.from} on. Gigs and what's left on Sundays go there too.`,

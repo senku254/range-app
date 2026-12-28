@@ -255,6 +255,10 @@ a.card:hover,button.card:hover{background:linear-gradient(180deg,#1C1C20,#161619
 .fold[open] summary::after{content:'−'}
 .fold summary .small{font-weight:400}
 .fold>.grid-12{padding-top:var(--s5)}
+.pay-head{position:sticky;top:0;z-index:4;background:var(--carbon);padding:calc(6px + var(--safe-t)) 20px 14px;display:flex;flex-direction:column;gap:8px}
+.pay-bar{height:10px;display:flex;background:var(--track);overflow:hidden}
+.pay-bar i{display:block;height:100%;flex:none;transition:width .45s var(--ease)}
+.pay-bar .p0{background:#7C828C}.pay-bar .p1{background:var(--bone)}.pay-bar .p2{background:var(--ochre)}
 .cap-words{padding:16px}
 .thirds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .thirds .btn{height:44px;padding:0 8px}

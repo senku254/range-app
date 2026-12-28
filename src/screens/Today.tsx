@@ -12,6 +12,7 @@ import { useMedia, useNow } from '../ui/hooks'
 import { CourtRow, ItemRow, LineHead, MoneyLine, MonthGoal, OneThing, WeekTargetsView } from '../ui/day'
 import { toast } from '../ui/toast'
 import { openMoneyLog } from './MoneyLog'
+import { logSalary } from './Payday'
 
 /** Rows shown before "Show all". Ticked things sit at the bottom, so what's folded away is mostly done. */
 const SHOWN = { phone: 5, laptop: 6 }
@@ -122,14 +123,18 @@ function Money({ today, full }: { today: string; full?: boolean }) {
   if (!entries || !left) return <section style={{ minHeight: full ? 144 : 48 }} aria-busy="true" />
   const env = envelope(entries, plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today, left.daily)
   const notes = [
-    !left.period.split && { href: '#/money/plan', text: 'Your salary is in. Split it', hot: false },
+    !left.period.split && { href: '#/payday', text: 'Your salary is in. Decide where it goes', hot: false },
+    left.period.split && left.period.next <= today && { tap: logSalary, text: left.period.next === today ? 'It’s payday. Log your salary when it lands' : 'Has your salary landed? Log it', hot: false },
     !!fuliza?.owed && { href: '#/money', text: `Fuliza: KES ${kes(fuliza.owed)} owed${fuliza.due ? `, due ${dueText(fuliza.due, today).toLowerCase()}` : ''}`, hot: true },
   ].filter((n) => !!n)
   return (
     <section aria-label="Money" className={full ? 'panel' : undefined} style={full ? { padding: 20 } : undefined}>
       <MoneyLine safe={env.safe} onSpend={() => openMoneyLog({ mode: 'spend' })} />
       {full && <><div style={{ marginTop: 16 }}><Seg pct={env.pct * 100} color={envTone(env.pct)} /></div><p className="small" style={{ margin: '8px 0 0' }}>KES {kes(env.spent)} of {kes(env.weekCap)} spent this week</p></>}
-      {notes.map((n) => <a key={n.text} href={n.href} className="row" style={{ minHeight: 44, gap: 8, fontSize: 15, color: n.hot ? '#FF9A52' : 'var(--bone)', marginBottom: full ? -12 : 0 }}>{n.text}<Icon name="arrow" size={16} /></a>)}
+      {notes.map((n) => {
+        const look = { className: 'row', style: { minHeight: 44, gap: 8, fontSize: 15, color: n.hot ? '#FF9A52' : 'var(--bone)', marginBottom: full ? -12 : 0 }, children: <>{n.text}<Icon name="arrow" size={16} /></> }
+        return 'tap' in n ? <button key={n.text} onClick={n.tap} {...look} style={{ ...look.style, padding: 0, border: 0, background: 'none', textAlign: 'left' }} /> : <a key={n.text} href={n.href} {...look} />
+      })}
     </section>
   )
 }

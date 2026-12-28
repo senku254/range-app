@@ -19,6 +19,7 @@ import Money from './screens/Money'
 import MoneyLog, { type LogInit } from './screens/MoneyLog'
 import MorningPlan from './screens/MorningPlan'
 import Palette from './screens/Palette'
+import PaydayPlan from './screens/PaydayPlan'
 import Review from './screens/Review'
 import Settings from './screens/Settings'
 import ShareSheet, { readShare } from './screens/ShareSheet'
@@ -28,8 +29,8 @@ import Today from './screens/Today'
 import Wake from './screens/Wake'
 import You from './screens/You'
 
-export type Route = 'today' | 'plan' | 'close' | 'tasks' | 'wake' | 'ideas' | 'money' | 'studio' | 'kit' | 'you' | 'review' | 'interests' | 'settings'
-const ROUTES: Route[] = ['today', 'plan', 'close', 'tasks', 'wake', 'ideas', 'money', 'studio', 'kit', 'you', 'review', 'interests', 'settings']
+export type Route = 'today' | 'plan' | 'close' | 'payday' | 'tasks' | 'wake' | 'ideas' | 'money' | 'studio' | 'kit' | 'you' | 'review' | 'interests' | 'settings'
+const ROUTES: Route[] = ['today', 'plan', 'close', 'payday', 'tasks', 'wake', 'ideas', 'money', 'studio', 'kit', 'you', 'review', 'interests', 'settings']
 /** Addresses from before the screens were regrouped, so old bookmarks and shortcuts still land somewhere sensible. */
 const MOVED: Record<string, { route: Route; sub?: string }> = { ventures: { route: 'kit' }, body: { route: 'you' }, life: { route: 'you', sub: 'people' }, rewards: { route: 'today' } }
 
@@ -57,7 +58,7 @@ export const NAV: { r: Route; label: string; icon: string; sub?: string }[] = [
 ]
 const BAR = NAV.slice(0, 4)
 /** What the assistant calls the screens that aren't in the menu. */
-const WHERE: Partial<Record<Route, string>> = { plan: 'the morning plan', close: 'the evening close', tasks: 'Tasks', wake: 'the wake screen' }
+const WHERE: Partial<Record<Route, string>> = { plan: 'the morning plan', close: 'the evening close', payday: 'the salary walk-through', tasks: 'Tasks', wake: 'the wake screen' }
 /** The menu, without RANGE Kit while it's on hold. */
 export const useNav = () => { const on = useLiveQuery(() => getKitOn(), []); return on ? NAV : NAV.filter((n) => n.r !== 'kit') }
 
@@ -149,6 +150,8 @@ export default function App() {
   if (route === 'today' && plan === undefined) return overlays
   if (route === 'plan' || (route === 'today' && plan)) return <><Boundary><MorningPlan onDone={home} /></Boundary>{overlays}</>
   if (route === 'close') return <><Boundary><EveningClose onDone={home} /></Boundary>{overlays}</>
+
+  if (route === 'payday') return <><Boundary><PaydayPlan onDone={() => { location.hash = '#/money/plan' }} /></Boundary>{overlays}</>
 
   const screen = {
     today: <Today />,

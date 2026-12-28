@@ -13,7 +13,7 @@ import { PageHero, PageTabs, Section, Stat, useToast } from '../ui/layout'
 import Goals, { buyItem, itemWhen, PriceEdit } from './Goals'
 import { logPreset, openMoneyLog } from './MoneyLog'
 import { toast as toastUndo } from '../ui/toast'
-import { MoneyLeftFold, PeriodCard, SplitCard, TopUp, weekToClose, WhereItSits } from './Payday'
+import { MoneyLeftFold, PeriodCard, SplitCard, SplitReady, TopUp, weekToClose, WhereItSits } from './Payday'
 
 type Tab = 'week' | 'goals' | 'plan' | 'wishlist' | 'month'
 const TABS = [['week', 'Week'], ['goals', 'Goals'], ['plan', 'Plan'], ['wishlist', 'Wishlist'], ['month', 'Month']] as const
@@ -308,7 +308,7 @@ function PlanTab({ entries, plan, left, weekLeft }: { entries: MoneyEntry[]; pla
   const goals = useLiveQuery(() => db.goals.toArray(), []) ?? []
   const saved = goals.reduce((a, g) => a + potBalance(entries, g.id), 0)
   const { period } = left
-  const split = <Section className="c7" title={period.split ? `When ${monthOf(period.next)}’s salary lands` : `Split ${monthOf(period.start)}’s salary`}><SplitCard key={`${period.start}-${period.split}`} entries={entries} plan={plan} left={left} /></Section>
+  const split = <Section className="c7" title={period.split ? `When ${monthOf(period.next)}’s salary lands` : 'Your salary is in'}>{period.split ? <SplitCard entries={entries} plan={plan} left={left} /> : <SplitReady />}</Section>
   return (
     <div className="grid-12">
       {!period.split && split}
@@ -355,7 +355,7 @@ function Bills() {
   )
 }
 
-function BillForm({ onDone }: { onDone: () => void }) {
+export function BillForm({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
   const [cadence, setCadence] = useState<Cadence>('monthly')
