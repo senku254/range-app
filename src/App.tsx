@@ -9,7 +9,8 @@ import Boundary from './ui/Boundary'
 import { FocusWatcher } from './ui/day'
 import { useMedia, useNow, useReturns } from './ui/hooks'
 import { Toaster } from './ui/toast'
-import AskPanel from './screens/AskPanel'
+import { dropOldChats } from './assistant'
+import Assistant, { AssistantButton } from './screens/Assistant'
 import CaptureSheet, { type SortInit } from './screens/CaptureSheet'
 import EveningClose from './screens/EveningClose'
 import Ideas from './screens/Ideas'
@@ -28,15 +29,17 @@ import Today from './screens/Today'
 import Wake from './screens/Wake'
 import You from './screens/You'
 
-export type Route = 'today' | 'plan' | 'close' | 'tasks' | 'wake' | 'ideas' | 'money' | 'studio' | 'kit' | 'you' | 'review' | 'interests' | 'ask' | 'settings'
-const ROUTES: Route[] = ['today', 'plan', 'close', 'tasks', 'wake', 'ideas', 'money', 'studio', 'kit', 'you', 'review', 'interests', 'ask', 'settings']
+export type Route = 'today' | 'plan' | 'close' | 'tasks' | 'wake' | 'ideas' | 'money' | 'studio' | 'kit' | 'you' | 'review' | 'interests' | 'settings'
+const ROUTES: Route[] = ['today', 'plan', 'close', 'tasks', 'wake', 'ideas', 'money', 'studio', 'kit', 'you', 'review', 'interests', 'settings']
 /** Addresses from before the screens were regrouped, so old bookmarks and shortcuts still land somewhere sensible. */
 const MOVED: Record<string, { route: Route; sub?: string }> = { ventures: { route: 'kit' }, body: { route: 'you' }, life: { route: 'you', sub: 'people' }, rewards: { route: 'today' } }
 
 /** `#/ideas/12` opens board 12: the part after the route is passed to the screen. */
-const readHash = (): { route: Route; capture: boolean; sub?: string } => {
+const readHash = (): { route: Route; capture: boolean; ask?: boolean; sub?: string } => {
   const [h, sub] = location.hash.replace('#/', '').split('/')
   if (h === 'capture') return { route: 'today', capture: true }
+  // Ask RANGE used to be a screen of its own; its address opens the assistant.
+  if (h === 'ask') return { route: 'today', capture: false, ask: true }
   if (MOVED[h]) return { ...MOVED[h], capture: false }
   return { route: (ROUTES.includes(h as Route) ? h : 'today') as Route, capture: false, sub }
 }
@@ -51,15 +54,16 @@ export const NAV: { r: Route; label: string; icon: string; sub?: string }[] = [
   { r: 'you', label: 'You', icon: 'you', sub: 'Training, sleep, habits, check-ins' },
   { r: 'review', label: 'Review', icon: 'book', sub: 'Week, month, quarter' },
   { r: 'interests', label: 'Interests', icon: 'news', sub: 'F1, NBA, film and your own topics' },
-  { r: 'ask', label: 'Ask RANGE', icon: 'spark', sub: 'Questions about your own records' },
-  { r: 'settings', label: 'Settings', icon: 'settings', sub: 'Day, reminders, AI, sync, backup' },
+  { r: 'settings', label: 'Settings', icon: 'settings', sub: 'Day, reminders, assistant, sync, backup' },
 ]
 const BAR = NAV.slice(0, 4)
+/** What the assistant calls the screens that aren't in the menu. */
+const WHERE: Partial<Record<Route, string>> = { plan: 'the morning plan', close: 'the evening close', tasks: 'Tasks', wake: 'the wake screen' }
 /** The menu, without RANGE Kit while it's on hold. */
 export const useNav = () => { const on = useLiveQuery(() => getKitOn(), []); return on ? NAV : NAV.filter((n) => n.r !== 'kit') }
 
 export default function App() {
-  const [{ route, capture: capFromHash, sub }, setNav] = useState(readHash)
+  const [{ route, capture: capFromHash, ask: askFromHash, sub }, setNav] = useState(readHash)
   const [capture, setCapture] = useState(capFromHash)
   // A note from the inbox, opened in Capture to be sorted.
   const [sort, setSort] = useState<SortInit | null>(null)
@@ -69,7 +73,10 @@ export default function App() {
   const [shared, setShared] = useState<string | null>(boot && !isMpesa(boot) ? boot : null)
   const [menu, setMenu] = useState(false)
   const [moneyLog, setMoneyLog] = useState<LogInit | null>(boot && isMpesa(boot) ? { mode: 'mpesa', text: boot } : null)
+  // The assistant: closed, or open with a question handed to it.
+  const [ask, setAsk] = useState<{ q: string; n: number } | null>(askFromHash ? { q: '', n: 0 } : null)
   const tablet = useMedia('(min-width: 760px)')
+  const beside = useMedia('(min-width: 1360px)')
   const returns = useReturns()
   const nav = useNav()
   // The morning plan opens in place of Today. It's checked when you arrive or come back, never while you're in the middle of something.
@@ -78,12 +85,14 @@ export default function App() {
   useEffect(() => {
     const f = (e: Event) => setMoneyLog((e as CustomEvent<LogInit>).detail ?? {})
     const g = (e: Event) => setSort((e as CustomEvent<SortInit>).detail)
-    addEventListener('range:money-log', f); addEventListener('range:sort', g)
-    return () => { removeEventListener('range:money-log', f); removeEventListener('range:sort', g) }
+    const h = (e: Event) => setAsk((now) => ({ q: (e as CustomEvent<string>).detail, n: (now?.n ?? 0) + 1 }))
+    addEventListener('range:money-log', f); addEventListener('range:sort', g); addEventListener('range:ask', h)
+    void dropOldChats()
+    return () => { removeEventListener('range:money-log', f); removeEventListener('range:sort', g); removeEventListener('range:ask', h) }
   }, [])
 
   useEffect(() => {
-    const f = () => { const n = readHash(); setNav(n); setMenu(false); if (n.capture) setCapture(true) }
+    const f = () => { const n = readHash(); setNav(n); setMenu(false); if (n.capture) setCapture(true); if (n.ask) setAsk({ q: '', n: 0 }) }
     addEventListener('hashchange', f)
     return () => removeEventListener('hashchange', f)
   }, [])
@@ -122,6 +131,7 @@ export default function App() {
   useEffect(() => { scrollTo(0, 0) }, [route, sub])
 
   const closeCapture = () => { setCapture(false); if (location.hash === '#/capture') history.replaceState(null, '', '#/today') }
+  const closeAsk = () => { setAsk(null); if (location.hash === '#/ask') history.replaceState(null, '', '#/today') }
   const home = () => { if (location.hash !== '#/today') location.hash = '#/today'; scrollTo(0, 0) }
 
   const overlays = <>
@@ -130,6 +140,8 @@ export default function App() {
     {shared !== null && <ShareSheet text={shared} onClose={() => setShared(null)} />}
     {moneyLog && <MoneyLog init={moneyLog} onClose={() => setMoneyLog(null)} />}
     {palette && <Palette onClose={() => setPalette(false)} onCapture={() => { setPalette(false); setCapture(true) }} />}
+    {/* The wake screen has one job, and its buttons sit where this would. */}
+    {ask ? <Assistant route={route} where={WHERE[route] ?? NAV.find((n) => n.r === route)?.label ?? 'RANGE'} sub={sub} first={ask} beside={beside} onClose={closeAsk} /> : route !== 'wake' && <AssistantButton onOpen={() => setAsk({ q: '', n: 0 })} />}
     <FocusWatcher />
     <Toaster />
   </>
@@ -150,11 +162,10 @@ export default function App() {
     review: <Review />,
     interests: <Interests />,
     settings: <Settings />,
-    ask: <div className="page" style={{ maxWidth: 760 }}><AskPanel full /></div>,
   }[route]
 
   return (
-    <div style={{ minHeight: '100dvh', display: 'flex', position: 'relative' }}>
+    <div className={ask && beside ? 'with-ai' : undefined} style={{ minHeight: '100dvh', display: 'flex', position: 'relative' }}>
       {tablet && <Sidebar route={route} onCapture={openCapture} onPalette={() => setPalette(true)} />}
       <main style={{ flex: 1, minWidth: 0, position: 'relative', zIndex: 1, paddingBottom: tablet ? 0 : 'calc(96px + var(--safe-b))', background: route === 'studio' ? 'var(--umber)' : undefined }}>
         {!tablet && <TopBar route={route} onMenu={() => setMenu(true)} />}

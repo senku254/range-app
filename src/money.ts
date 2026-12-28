@@ -82,6 +82,21 @@ export function envelope(entries: MoneyEntry[], dailyCap: number, today = ymd(),
 /** Amber at 80% of the week, red past it. */
 export const envTone = (pct: number) => pct >= 1 ? 'var(--red)' : pct >= 0.8 ? 'var(--orange)' : 'var(--bone)'
 
+export interface WeekWarning { spent: number; cap: number; left: number; days: number; from: string; to: string; perDay: number }
+/** What to say when 80% of the week's money is gone with two or more days still to come after today. Null when there's nothing to warn about. */
+export function weekWarning(e: Envelope): WeekWarning | null {
+  const days = e.daysLeft - 1
+  if (days < 2 || !e.spent || e.pct < 0.8) return null
+  return { spent: e.spent, cap: e.weekCap, left: e.left, days, from: e.days[7 - days], to: e.days[6], perDay: Math.max(0, Math.floor(e.left / days)) }
+}
+/** The same warning in one line, for a toast. */
+export const weekWarningLine = (w: WeekWarning) => w.left < 0 ? `This week is KES ${Math.round(-w.left).toLocaleString('en-KE')} over.` : `This week is at ${Math.round(w.spent).toLocaleString('en-KE')} of ${Math.round(w.cap).toLocaleString('en-KE')}.`
+/** The warning as it stands now, for spends logged in one tap. */
+export async function weekWarningNow(today = ymd()) {
+  const [entries, plan, left] = await Promise.all([db.money.where('date').aboveOrEqual(ymd(addDays(parseYmd(today), -8))).toArray(), getPlan(), getMoneyLeft(today)])
+  return weekWarning(envelope(entries, plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today, left.daily))
+}
+
 /* ───────────── pots ───────────── */
 
 export const potBalance = (entries: MoneyEntry[], id: string) =>
@@ -593,7 +608,13 @@ export async function payBill(b: Bill, today = ymd()) {
 export const COOL_OFF_MS = 72 * 3600 * 1000
 export const coolingLeft = (w: BoardItem, now = Date.now()) => Math.max(0, (w.addedAt ?? 0) + COOL_OFF_MS - now)
 
-/* ───────────── facts for Today, the briefing and Ask RANGE ───────────── */
+/* ───────────── facts for Ask RANGE ───────────── */
+
+/** The orders the assistant can suggest changing: `w1` and `g1` in its records are the first of each. */
+export async function orderRefs() {
+  const [goals, board] = await Promise.all([db.goals.toArray(), db.board.toArray()])
+  return { goals: queueOf(goals), wishes: board.filter((b) => b.status === 'next').sort((a, b) => a.order - b.order) }
+}
 
 export async function moneySnapshot() {
   const today = ymd()
@@ -613,7 +634,14 @@ export async function moneySnapshot() {
     const sum = (k: string) => rows.filter((r) => r.kind === k).reduce((a, b) => a + b.amount, 0)
     return `${mo}: earned ${sum('earned')}, spent ${sum('spent')}, moved to goals ${sum('saved')}. Spending by category: ${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${c} ${v}`).join(', ') || 'none'}`
   })
+  const { goals: line, wishes } = await orderRefs()
+  const warn = weekWarning(env)
+  const perPayday = plan ?? DEFAULT_PLAN
   return {
+    goalPerPayday: `KES ${perPayday.goal} goes into the current goal from each salary, KES ${perPayday.goalStep.amount} from ${perPayday.goalStep.from} on. Gigs and what's left on Sundays go there too.`,
+    goalOrder: line.map((g, i) => `g${i + 1} ${g.name}`),
+    wishlistOrder: wishes.map((w, i) => `w${i + 1} ${w.name}${w.price ? ` KES ${w.price}` : ' (no price yet)'}${w.potId ? ` from ${pots.find((p) => p.id === w.potId)?.name ?? w.potId}` : ''}`),
+    ...(warn && { weekWarning: `KES ${warn.spent} of ${warn.cap} is gone with ${warn.days} days to come after today.` }),
     plan: plan ? `Salary KES ${plan.salary}. This stretch started ${left.period.start}; the next payday is expected ${left.period.next}. Daily cap KES ${plan.dailyCap}, so KES ${plan.dailyCap * 7} a week. Big one-offs come out of spare money; once that's gone the daily amount drops.` : 'Money plan not set up yet.',
     thisWeek: `Spent KES ${env.spent} of ${env.weekCap} this week (Mon to Sun). Safe to spend today: KES ${env.safe}. Days left: ${env.daysLeft}.`,
     moneyLeft: left.balance === undefined ? 'No balance typed in yet.' : `KES ${left.balance} in M-Pesa and unlocked Ziidi. Before payday: bills ${left.bills.reduce((a, b) => a + b.amount, 0)}, family ${left.family}, everyday ${left.everyday}. ${left.spare >= 0 ? `Spare: ${left.spare}` : `Short by ${-left.spare}, so the daily amount is ${left.daily}`}.`,

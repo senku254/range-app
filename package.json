@@ -11,6 +11,7 @@
     "check:api": "tsc -p tsconfig.api.json"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@fontsource-variable/archivo": "^5.3.1",
     "@fontsource/doto": "^5.3.1",
     "@fontsource/instrument-serif": "^5.3.1",

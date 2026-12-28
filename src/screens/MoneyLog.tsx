@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKitOn, getKV } from '../db'
 import { kes, num, vibrate, ymd } from '../lib'
-import { shortDay } from '../life'
+import { parseYmd, shortDay } from '../life'
 import {
   CATEGORIES, DEFAULT_PLAN, KIT_POTS, SOURCES, envelope, getCurrentGoal, getIncomeTo, getMoneyLeft, getPayeeCats, getPlan, getPresets, guessCategory, importMpesa,
-  knownCodes, oneOffEffect, parseMpesa, potBalance, rememberPayee, routeIncome, startPeriod, txKey, type Balance, type Category, type ImportRow, type Preset, type Source,
+  knownCodes, oneOffEffect, parseMpesa, potBalance, rememberPayee, routeIncome, startPeriod, txKey, isEveryday, weekWarning, weekWarningLine, weekWarningNow, type Balance, type Category, type ImportRow, type Preset, type Source, type WeekWarning,
 } from '../money'
-import { Check } from '../ui/bits'
+import { Check, Icon } from '../ui/bits'
 import { Sheet } from '../ui/sheet'
 import { toast } from '../ui/toast'
 
@@ -22,9 +22,18 @@ export async function logPreset(p: Preset) {
   if (!p.amount) { openMoneyLog({ mode: 'spend', note: p.label, category: p.category }); return false }
   const id = await db.money.add({ kind: 'spent', amount: p.amount, note: p.label, payee: p.label, category: p.category, preset: p.label, alt: p.alt, date: ymd(), createdAt: Date.now() })
   vibrate(25)
-  toast(`${p.label}, KES ${kes(p.amount)} logged`, () => db.money.delete(id))
+  const warn = await weekWarningNow()
+  toast(`${p.label}, KES ${kes(p.amount)} logged.${warn ? ` ${weekWarningLine(warn)}` : ''}`.replace(/\.$/, ''), () => db.money.delete(id))
   return true
 }
+
+const dayName = (d: string) => parseYmd(d).toLocaleDateString('en-GB', { weekday: 'long' })
+const Warning = ({ w }: { w: WeekWarning }) => (
+  <div className="warnbox"><Icon name="warn" size={22} color="#FF9A52" sw={2} /><span>
+    <b>{w.left < 0 ? `This takes the week KES ${kes(-w.left)} over its ${kes(w.cap)}.` : `This takes you to ${kes(w.spent)} of ${kes(w.cap)} this week.`}</b>
+    <span style={{ display: 'block' }}>{w.left > 0 ? `That leaves KES ${kes(w.left)} for ${dayName(w.from)} to ${dayName(w.to)}, about ${kes(w.perDay)} a day.` : `Nothing is left for ${dayName(w.from)} to ${dayName(w.to)}.`}</span>
+  </span></div>
+)
 
 const TITLES: Record<LogMode, string> = { spend: 'Log a spend', income: 'Money in', move: 'Move money', mpesa: 'From spending money' }
 
@@ -102,6 +111,9 @@ function SpendForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
     vibrate(30); toast(`${note.trim() || category}, KES ${kes(n)} logged`, () => db.money.delete(id)); onDone()
   }
   const after = env && !big && date === today ? env.safe - n : null
+  // The week as it would stand with this spend in it.
+  const entry = { kind: 'spent' as const, amount: n, note, category, big, date, createdAt: 0 }
+  const warn = env && week && left && n > 0 && isEveryday(entry) && date >= env.days[0] ? weekWarning(envelope([...week, entry], plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today, left.daily)) : null
   return (
     <form onSubmit={save} className="stack" style={{ gap: 14 }}>
       {!!presets?.length && (
@@ -132,7 +144,8 @@ function SpendForm({ init, onDone }: { init: LogInit; onDone: () => void }) {
         {big && !potId && n > 0 && left && left.balance === undefined && <Effect title="RANGE can’t tell what this does yet." sub="Type your balance under Money left, at the bottom of Money, and you’ll see it here." />}
         {pot && n > 0 && <Effect title={n > pot.balance ? `${pot.name} is KES ${kes(n - pot.balance)} short.` : `Your daily amount doesn’t change.`} sub={n > pot.balance ? `It holds KES ${kes(pot.balance)} now.` : `${pot.name} will have KES ${kes(pot.balance - n)} left.`} />}
       </div>
-      {after !== null && n > 0 && <div className="small" style={{ color: after < 0 ? 'var(--red)' : 'var(--muted)' }}>{after < 0 ? `That puts today KES ${kes(-after)} over. The rest of the week tightens to match.` : `KES ${kes(after)} still safe to spend today after this.`}</div>}
+      <div role="status">{warn && <Warning w={warn} />}</div>
+      {!warn && after !== null && n > 0 && <div className="small" style={{ color: after < 0 ? 'var(--red)' : 'var(--muted)' }}>{after < 0 ? `That puts today KES ${kes(-after)} over. The rest of the week tightens to match.` : `KES ${kes(after)} still safe to spend today after this.`}</div>}
       <button className="btn primary cut stamp" style={{ height: 56, fontSize: 16 }} disabled={!n}>Log KES {n ? kes(n) : '0'}</button>
     </form>
   )

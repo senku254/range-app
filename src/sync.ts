@@ -85,6 +85,13 @@ async function session(): Promise<Session | null> {
 /** The signed-in Supabase client, or null while sync is off or signed out. Used by reminders. */
 export async function cloud() { return client && readConfig()?.linked && await session() ? client : null }
 
+/** What RANGE's own server needs to know it's you: your session, checked against your Supabase project. Null when signed out. */
+export async function identity() {
+  const cfg = readConfig()
+  const s = cfg?.linked ? await session() : null
+  return cfg && s ? { token: s.access_token, key: cfg.key.trim(), owner: `${cfg.url.trim().replace(/\/$/, '')}#${s.user.id}` } : null
+}
+
 // Voice notes, uploaded videos and stills from them stay on the device that has them.
 const toRow = (r: Record<string, unknown>) => stripDeviceOnly(r)
 

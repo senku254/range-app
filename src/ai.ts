@@ -6,7 +6,8 @@ import { getFuliza, moneySnapshot } from './money'
 import { nameShield } from './names'
 import { planLine } from './day'
 
-async function snapshot() {
+/** Everything Ask RANGE can see. It goes to Claude through RANGE's own server, never to Gemini. */
+export async function snapshot() {
   const today = ymd()
   const [tasks, gates, vt, moneyFacts, money, jobs, captures, court, lock, focus] = await Promise.all([
     db.tasks.filter((t) => !t.done).toArray(),
@@ -47,12 +48,6 @@ async function snapshot() {
   }
 }
 
-const system = (kitOn: boolean) => `You are RANGE, the personal operating system of a Nairobi filmmaker and poster designer${kitOn ? ', and founder of RANGE Kit (camera, lighting and grip rental)' : ''}.
-Rules: Use only the records provided as facts. Never invent amounts, dates, bookings or progress. If the records don't say, say so plainly.
-People appear as Person 1, Person 2 and so on: use those labels exactly as they are.
-Be direct and brief: short sentences, no motivational filler, no emoji. Money is in KES.
-End every answer with one line starting "FROM:" naming the record groups you used (for example: FROM: TASKS · JOBS · MONEY · TRAINING).`
-
 type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
 
 async function gemini(parts: Part[], system?: string): Promise<string> {
@@ -76,16 +71,8 @@ async function gemini(parts: Part[], system?: string): Promise<string> {
   return (j.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('').trim()
 }
 
-export async function askRange(question: string, mode: 'ask' | 'brief' = 'ask'): Promise<string> {
-  const data = await snapshot()
-  const prompt = mode === 'brief'
-    ? 'Write the morning briefing: 3 short sentences max. Start with what matters most today, including fixed calendar events, name the one focus, mention anything due soon and unsorted captures if any. Then the FROM line.'
-    : question
-  // Names of people you check in on never leave the device: they go out as labels and come back as names.
-  const names = await nameShield()
-  const out = await gemini([{ text: names.hide(`RECORDS (JSON):\n${JSON.stringify(data)}\n\nREQUEST: ${prompt}`) }], system(await getKitOn()))
-  return names.show(out) || 'No answer came back.'
-}
+/** Checks the Gemini key without sending any of your records. */
+export async function testGemini() { await gemini([{ text: 'Reply with the single word: ready' }]) }
 
 /** For prompts built from saved ideas and links: the same name swap as Ask RANGE. Sound and stills go as they are. */
 async function askWithoutNames(text: string, system?: string, more: Part[] = []) {
@@ -209,8 +196,8 @@ export async function transcribe(audio: Blob): Promise<string> {
 
 export const aiErrorText = (e: unknown) => {
   const m = e instanceof Error ? e.message : String(e)
-  if (m === 'NO_KEY') return 'Add your Gemini key in Settings to turn on Ask RANGE.'
-  if (m === 'OFFLINE') return "You're offline. Ask RANGE needs a connection; everything else works."
+  if (m === 'NO_KEY') return 'Add your Gemini key in Settings first.'
+  if (m === 'OFFLINE') return "You're offline. This needs a connection; everything else works."
   if (m === 'BAD_KEY') return 'Gemini refused the key or model. Check them in Settings.'
   if (m === 'LIMIT') return "You've hit the free daily limit. Try again later."
   if (m === 'TOO_LONG') return 'That recording is too long to transcribe. Keep voice notes under about 15 minutes.'

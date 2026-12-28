@@ -24,6 +24,8 @@ const PATHS: Record<string, ReactNode> = {
   idea: <><path d="M9 18h6M10 21h4" /><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" /></>,
   you: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
   news: <path d="M4 5h13v14H4zM17 9h3v10h-3M7 9h7M7 13h7" />,
+  warn: <path d="M12 4 3 20h18zM12 10v4M12 17v.1" />,
+  chats: <path d="M4 5h16v11H10l-4 4v-4H4zM8 9h8M8 12h5" />,
   undo: <path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />,
 }
 export function Icon({ name, size = 20, color = 'currentColor', sw = 1.8 }: { name: string; size?: number; color?: string; sw?: number }) {

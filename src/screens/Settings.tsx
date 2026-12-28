@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, exportAll, getKitOn, getKV, importAll, setKV } from '../db'
 import { buildIcs, download, notify, ymd } from '../lib'
-import { askRange, aiErrorText } from '../ai'
+import { aiErrorText, testGemini } from '../ai'
 import { Wordmark } from '../ui/bits'
+import AssistantSettings from './AssistantSettings'
 import SyncSettings from './SyncSettings'
 import ReminderSettings from './ReminderSettings'
 import CalendarSettings from './CalendarSettings'
@@ -68,15 +69,19 @@ export default function Settings() {
         <CalendarSettings />
       </Section>
 
-      <Section title="AI">
-        <p style={note}>Get a free key at Google AI Studio (aistudio.google.com → Get API key). It's stored only on this device and never included in backups.</p>
+      <Section title="Assistant" id="assistant">
+        <AssistantSettings />
+      </Section>
+
+      <Section title="Voice and video">
+        <p style={note}>Gemini writes down your voice notes, listens to saved videos and drafts shot lists. Get a free key at Google AI Studio (aistudio.google.com → Get API key). It's stored only on this device and never included in backups.</p>
         <form className="row" style={{ gap: 8 }} onSubmit={async (e) => { e.preventDefault(); if (key.trim()) { await setKV('geminiKey', key.trim()); setKey(''); setAiMsg('Key saved on this device.') } }}>
           <input type="password" autoComplete="off" aria-label="Gemini API key" className="input" placeholder={hasKey ? 'Key saved · paste to replace' : 'Paste your Gemini API key'} value={key} onChange={(e) => setKey(e.target.value)} />
           <button className="btn light">Save</button>
         </form>
         <Field label="Model"><select className="input" style={{ width: 'min(240px,55vw)' }} value={model ?? ''} onChange={(e) => setKV('model', e.target.value)}>{MODELS.map((m) => <option key={m}>{m}</option>)}</select></Field>
         <div className="row" style={{ gap: 8 }}>
-          <button className="btn sm" disabled={!hasKey} onClick={async () => { setAiMsg('Testing…'); try { await askRange('Reply with the single word: ready'); setAiMsg('Working. Ask RANGE and the AI briefing are on.') } catch (e) { setAiMsg(aiErrorText(e)) } }}>Test connection</button>
+          <button className="btn sm" disabled={!hasKey} onClick={async () => { setAiMsg('Testing…'); try { await testGemini(); setAiMsg('Working.') } catch (e) { setAiMsg(aiErrorText(e)) } }}>Test connection</button>
           {hasKey && <button className="btn sm ghost" onClick={async () => { await db.kv.delete('geminiKey'); await db.kv.delete('briefing'); setAiMsg('Key removed.') }}>Remove key</button>}
         </div>
         {aiMsg && <div style={{ fontSize: 15, color: 'var(--ochre)' }}>{aiMsg}</div>}
