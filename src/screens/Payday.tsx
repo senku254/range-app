@@ -4,7 +4,7 @@ import { db, getKitOn, getKV, setKV, type MoneyEntry } from '../db'
 import { addDays, kes, num, vibrate, ymd } from '../lib'
 import { daysBetween, monthOf, parseYmd, shortDay, weekDays } from '../life'
 import {
-  billsDue, currentGoal, getPeriod, guessPayday, splitSalary,
+  billsDue, currentGoal, getPeriod, guessPayday, potBalance, splitSalary, whatItBuys,
   type Balance, type MoneyLeft, type MoneyPlan, type PayPeriod,
 } from '../money'
 import { Seg } from '../ui/bits'
@@ -144,6 +144,9 @@ export function SplitCard({ entries, plan, left }: { entries: MoneyEntry[]; plan
   const paid = landed ? entries.filter((m) => m.kind === 'spent' && m.category === 'Bills' && !m.potId && m.date >= start).reduce((a, b) => a + b.amount, 0) : 0
   const { lines, rest } = splitSalary({ plan, bills: billsDue(bills, next, landed ? '' : start), paid, goals, goal: currentGoal(goals, entries, board), kitOn, start, next, salary })
   const amountOf = (l: typeof lines[number]) => landed && l.goalId && edits[l.key] !== undefined ? num(edits[l.key]) : l.amount
+  // The goal's share by what it gets you, and it follows the amount as you change it.
+  const goal = currentGoal(goals, entries, board)
+  const noteOf = (l: typeof lines[number]) => [l.note, goal && l.goalId === goal.id && whatItBuys(goal, potBalance(entries, goal.id), amountOf(l), board)].filter(Boolean).map((t) => String(t).replace(/\.$/, '')).join('. ') || undefined
   const over = rest + lines.reduce((a, l) => a + l.amount - amountOf(l), 0)
   const split = async () => {
     if (busy.current) return
@@ -167,9 +170,9 @@ export function SplitCard({ entries, plan, left }: { entries: MoneyEntry[]; plan
       <div className="rows">
         <Row strong label={landed && salaryIn ? 'Salary in' : 'Usual salary'} value={kes(salary)} />
         {lines.map((l) => landed && l.goalId ? (
-          <label key={l.key} className="kv" style={{ padding: '8px 0' }}><span>{l.label}{l.note && <span className="small" style={{ display: 'block' }}>{l.note}</span>}</span>
+          <label key={l.key} className="kv" style={{ padding: '8px 0' }}><span>{l.label}{noteOf(l) && <span className="small" style={{ display: 'block' }}>{noteOf(l)}</span>}</span>
             <input className="input num" inputMode="numeric" value={edits[l.key] ?? String(l.amount)} onChange={(e) => setEdits({ ...edits, [l.key]: e.target.value })} style={{ width: 112, textAlign: 'right' }} /></label>
-        ) : <Row key={l.key} label={l.label} note={l.note} value={kes(l.amount)} />)}
+        ) : <Row key={l.key} label={l.label} note={noteOf(l)} value={kes(l.amount)} />)}
         <Row strong hot={over < 0} label={over < 0 ? 'Short by' : 'Left as spare'} value={kes(Math.abs(over))} />
       </div>
       {landed ? (

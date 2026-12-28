@@ -291,6 +291,37 @@ export function salaryThatCovers(need: number, plan: MoneyPlan, nextPayday: stri
   return null
 }
 
+/** One thing a goal is saving for. `toGo` counts everything above it in the list too, since those are bought first. */
+export interface Buy { name: string; price?: number; toGo?: number; month?: string | null }
+/** What a goal buys, in order, and the salary that covers each. A goal without a wishlist is one thing: itself. */
+export function buyPlan(g: Goal, balance: number, board: BoardItem[], plan: MoneyPlan, nextPayday: string): Buy[] {
+  const need = goalToSave(g, board)
+  const items = g.wish ? wishFor(g, board).map((w) => ({ name: w.name, price: w.price, cost: w.price })) : [{ name: g.name, price: g.target ?? undefined, cost: need ?? undefined }]
+  let sum = -(g.wish ? g.sell ?? 0 : 0)
+  return items.map(({ name, price, cost }) => {
+    if (cost === undefined || !price) return { name }
+    sum += cost
+    const toGo = Math.max(0, sum - balance)
+    return { name, price, toGo, month: toGo ? salaryThatCovers(toGo, plan, nextPayday) : undefined }
+  })
+}
+
+const listOf = (a: string[]) => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`
+/** What putting `amount` into a goal gets you, by name: "Covers Bedsheets, with KES 8,500 toward the Fridge". */
+export function whatItBuys(g: Goal, balance: number, amount: number, board: BoardItem[]): string {
+  const fmt = (n: number) => Math.round(n).toLocaleString('en-KE')
+  if (amount <= 0) return ''
+  if (!g.wish) { const need = goalToSave(g, board); return need ? `Brings it to ${fmt(balance + amount)} of ${fmt(need)}` : '' }
+  let have = balance + (g.sell ?? 0) + amount
+  const got: string[] = []
+  for (const w of wishFor(g, board)) {
+    if (!w.price) continue
+    if (have < w.price) return `${got.length ? `Covers ${listOf(got)}` : ''}${have > 0 ? `${got.length ? ', with ' : ''}KES ${fmt(have)} toward ${w.name} (${fmt(w.price)})` : ''}`
+    have -= w.price; got.push(w.name)
+  }
+  return got.length ? `Covers ${listOf(got)}` : ''
+}
+
 /* ───────────── income routing ───────────── */
 
 export interface Move { goalId: string; amount: number; why: string }
@@ -430,7 +461,7 @@ const CAT_RULES: [RegExp, Category][] = [
   [/fuliza|transaction cost|\bfee\b|charge/i, 'Fees'],
   [/uber|bolt|little cab|boda|matatu|\bfare\b|sacco|petrol|fuel|parking|taxi|\bbus\b|shell|rubis|total energies/i, 'Transport'],
   [/airtime|bundle|\bdata\b|okoa/i, 'Airtime and data'],
-  [/kplc|token|water|zuku|faiba|wifi|internet|netflix|spotify|showmax|dstv|gotv|\brent\b|subscription|youtube premium|icloud|adobe/i, 'Bills'],
+  [/\bloan\b|kplc|token|water|zuku|faiba|wifi|internet|netflix|spotify|showmax|dstv|gotv|\brent\b|subscription|youtube premium|icloud|adobe/i, 'Bills'],
   [/naivas|quickmart|carrefour|chandarana|cleanshelf|java|kfc|chicken|pizza|caf[eé]|restaurant|hotel|lunch|breakfast|dinner|snack|juice|bread|food|eatery|coffee|artcaffe|supermarket|mutura|chapati|githeri|fries/i, 'Food'],
   [/\bbar\b|club|lounge|cinema|imax|beer|drinks|event|ticket|concert/i, 'Going out'],
   [/household|soap|detergent|\bgas\b|utensil|furniture|mattress|duvet|sheets|fridge|microwave|hardware/i, 'Household'],
@@ -637,7 +668,26 @@ export async function moneySnapshot() {
   const { goals: line, wishes } = await orderRefs()
   const warn = weekWarning(env)
   const perPayday = plan ?? DEFAULT_PLAN
+  const longDay = (d: string) => parseYmd(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+  const salaryOf = (mo: string) => `${parseYmd(`${mo}-01`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })} salary`
+  const saved = now ? potBalance(all, now.id) : 0
+  const buys = now ? buyPlan(now, saved, board, perPayday, left.period.next) : []
+  const next = buys.find((b) => b.toGo === undefined || b.toGo > 0)
+  const buyLine = (b: Buy) => b.toGo === undefined ? `${b.name}: no price typed in yet` : `${b.name}, KES ${b.price}: ${b.toGo ? `KES ${b.toGo} still to save, counting what's above it. ${b.month ? `The ${salaryOf(b.month)} covers it` : 'No salary covers it yet'}` : 'there is enough for it now'}`
+  // "Other" says nothing by itself, so each spend in it goes along with what it was called.
+  const others = entries.filter((m) => m.kind === 'spent' && (m.category ?? 'Other') === 'Other').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40)
+  const first = all.reduce((a, m) => m.kind === 'spent' && m.date < a ? m.date : a, today)
+  const salaryIn = all.filter((m) => m.kind === 'earned' && m.source === 'salary' && m.date >= left.period.start).reduce((a, b) => a + b.amount, 0)
   return {
+    ...(now && {
+      nextToBuy: next ? `${buyLine(next)}. ${now.wish ? `It's paid from ${now.name}, which holds KES ${saved}.` : `KES ${saved} is saved.`}` : `Nothing is waiting in ${now.name}.`,
+      ...(now.wish && { buyingInOrder: buys.map(buyLine) }),
+      nextSalaryDoes: `KES ${goalMonthly(perPayday, left.period.next.slice(0, 7))} of the salary on ${longDay(left.period.next)} is meant for ${now.name}. ${whatItBuys(now, saved, goalMonthly(perPayday, left.period.next.slice(0, 7)), board)}`,
+    }),
+    parkedForLater: board.filter((b) => b.status === 'later').map((b) => `${b.name}${b.price ? ` KES ${b.price}` : ''}`),
+    salaryThisTime: salaryIn ? `KES ${salaryIn} logged since ${longDay(left.period.start)}.` : `No salary logged since ${longDay(left.period.start)}.`,
+    spendsLoggedSince: `${longDay(first)}. Any month before or around that is only partly recorded.`,
+    insideOther: others.map((m) => `${m.date} KES ${m.amount} ${m.note.trim() || '(no label)'}${m.big ? ' [big one-off]' : ''}`),
     goalPerPayday: `KES ${perPayday.goal} goes into the current goal from each salary, KES ${perPayday.goalStep.amount} from ${perPayday.goalStep.from} on. Gigs and what's left on Sundays go there too.`,
     goalOrder: line.map((g, i) => `g${i + 1} ${g.name}`),
     wishlistOrder: wishes.map((w, i) => `w${i + 1} ${w.name}${w.price ? ` KES ${w.price}` : ' (no price yet)'}${w.potId ? ` from ${pots.find((p) => p.id === w.potId)?.name ?? w.potId}` : ''}`),

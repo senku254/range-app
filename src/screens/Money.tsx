@@ -4,14 +4,15 @@ import { db, getKitOn, getKV, KIT_PATH, setKV, type Bill, type BoardItem, type C
 import { kes, monthName, monthShort, num, vibrate, ymd } from '../lib'
 import { daysBetween, dueText, monthOf, shortDay as short } from '../life'
 import {
-  CATEGORIES, DEFAULT_FULIZA, DEFAULT_PLAN, DEFAULT_PRESETS, coolingLeft, currentGoal, envTone, envelope, getCurrentGoal, getFuliza, getMoneyLeft, getPlan, getPresets,
-  guessPayday, habitLines, isEveryday, KIT_POTS, payBill, potBalance, potMonthly, removeEntry, sourceLabel, wishFor,
+  CATEGORIES, DEFAULT_FULIZA, DEFAULT_PLAN, DEFAULT_PRESETS, coolingLeft, currentGoal, envTone, envelope, forgetPayee, getCurrentGoal, getFuliza, getMoneyLeft, getPayeeCats, getPlan, getPresets,
+  guessPayday, habitLines, isEveryday, KIT_POTS, payBill, potBalance, potMonthly, removeEntry, rememberPayee, sourceLabel, wishFor,
   type Category, type Fuliza, type MoneyLeft, type MoneyPlan, type PayPeriod, type Preset,
 } from '../money'
 import { Icon, Seg } from '../ui/bits'
 import { PageHero, PageTabs, Section, Stat, useToast } from '../ui/layout'
 import Goals, { buyItem, itemWhen, PriceEdit } from './Goals'
 import { logPreset, openMoneyLog } from './MoneyLog'
+import { toast as toastUndo } from '../ui/toast'
 import { MoneyLeftFold, PeriodCard, SplitCard, TopUp, weekToClose, WhereItSits } from './Payday'
 
 type Tab = 'week' | 'goals' | 'plan' | 'wishlist' | 'month'
@@ -240,6 +241,50 @@ function FulizaCard({ f }: { f: Fuliza }) {
 
 const KIND_LABEL = (m: MoneyEntry) => m.kind === 'earned' ? sourceLabel(m.source) : m.kind === 'saved' ? (m.amount < 0 ? 'out of a goal' : 'to a goal') : m.big ? 'big one-off' : (m.category ?? 'spent')
 const KIND_COLOR = (m: MoneyEntry) => m.kind === 'earned' ? 'var(--bone)' : m.kind === 'saved' ? 'var(--ochre)' : m.big ? 'var(--orange)' : 'var(--dim)'
+
+/** What a spend was and where it belongs, put right after it was logged. RANGE remembers the category for next time. */
+function EditSpend({ m, onDone }: { m: MoneyEntry; onDone: () => void }) {
+  const [note, setNote] = useState(m.note)
+  const [cat, setCat] = useState(m.category ?? 'Other')
+  return (
+    <form className="stack" style={{ gap: 10, padding: '12px 0', width: '100%' }} onSubmit={async (e) => {
+      e.preventDefault()
+      // An M-Pesa text is known by who was paid; anything typed, by what you called it.
+      const who = (m.code ? m.payee : note.trim()) ?? '', before = await getPayeeCats()
+      await db.money.update(m.id!, { note: note.trim(), category: cat, ...(!m.code && { payee: note.trim() || undefined }) })
+      await rememberPayee(who, cat as Category)
+      vibrate(20); toastUndo('Spend updated', async () => { await db.money.put(m); await forgetPayee(who, cat as Category, before) }); onDone()
+    }}>
+      <label className="field"><span className="label">What it was · KES {kes(m.amount)}, {short(m.date)}</span><input className="input" autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="SD card, lunch, a gift" /></label>
+      <label className="field"><span className="label">Category</span><select className="input" value={cat} onChange={(e) => setCat(e.target.value)}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <div className="row" style={{ gap: 8 }}><button type="button" className="btn sm" onClick={onDone}>Cancel</button><button className="btn sm light">Save</button></div>
+    </form>
+  )
+}
+
+/** A category's total, which opens to the spends inside it. */
+function CategoryRow({ name, total, pct, color, spends }: { name: string; total: number; pct: number; color: string; spends: MoneyEntry[] }) {
+  const [open, setOpen] = useState(false)
+  const [edit, setEdit] = useState<number>()
+  return (
+    <div>
+      <button className="row-item" aria-expanded={open} onClick={() => setOpen(!open)} style={{ minHeight: 48, width: '100%', textAlign: 'left', background: 'none', border: 0, paddingInline: 0, color: 'inherit', cursor: 'pointer' }}>
+        <span style={{ width: 130, flexShrink: 0, fontSize: 15 }}>{name}</span>
+        <span style={{ flex: 1 }}><Seg pct={pct} h={6} color={color} /></span>
+        <span className="mono" style={{ fontSize: 14, width: 80, textAlign: 'right' }}>{kes(total)}</span>
+      </button>
+      {open && <div style={{ padding: '0 0 10px 14px' }}>
+        {spends.map((m) => edit === m.id ? <EditSpend key={m.id} m={m} onDone={() => setEdit(undefined)} /> : (
+          <div key={m.id} className="row" style={{ gap: 12, minHeight: 44 }}>
+            <span className="small" style={{ flex: 1, minWidth: 0 }}><span style={{ color: 'var(--bone)', fontSize: 15 }}>{m.note || 'No label'}</span> · {short(m.date)}</span>
+            <span className="mono" style={{ fontSize: 14 }}>{kes(m.amount)}</span>
+            <button className="textbtn quiet" aria-label={`Edit ${m.note || 'spend with no label'}, KES ${kes(m.amount)}`} onClick={() => setEdit(m.id)}>Edit</button>
+          </div>
+        ))}
+      </div>}
+    </div>
+  )
+}
 
 function Recent({ entries }: { entries: MoneyEntry[] }) {
   return (
@@ -503,14 +548,11 @@ function Month({ entries }: { entries: MoneyEntry[] }) {
           <Stat label="Kept" value={earned ? `${Math.round(saved / earned * 100)}%` : '–'} of="of money in, into goals" />
         </div>
       </Section>
-      <Section className="c7" label="Everything spent, this month" title="By category">
+      <Section className="c7" label="Tap one to see what’s in it" title="By category">
         <div className="card rows">
           {cats.map(([c, v]) => (
-            <div key={c} className="row-item" style={{ minHeight: 48 }}>
-              <span style={{ width: 130, flexShrink: 0, fontSize: 15 }}>{c}</span>
-              <div style={{ flex: 1 }}><Seg pct={v / Math.max(1, spent) * 100} h={6} color={c === 'Fees' ? 'var(--orange)' : 'var(--bone)'} /></div>
-              <span className="mono" style={{ fontSize: 14, width: 80, textAlign: 'right' }}>{kes(v)}</span>
-            </div>
+            <CategoryRow key={c} name={c} total={v} pct={v / Math.max(1, spent) * 100} color={c === 'Fees' ? 'var(--orange)' : 'var(--bone)'}
+              spends={rows.filter((m) => m.kind === 'spent' && (m.category ?? 'Other') === c)} />
           ))}
           {!cats.length && <p className="empty">Nothing spent yet this month.</p>}
         </div>
