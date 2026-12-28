@@ -170,7 +170,9 @@ async function ask(ai: Anthropic, w: Who, model: Model, b: Body): Promise<Out> {
   const id = `${month()}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   const chars = system.length + 2000 + b.records.length + b.about.length + b.turns.reduce((a, t) => a + t.text.length, 0)
   await write(w, id, chars / 2 * PRICE[model].write + MAX_TOKENS[model] * PRICE[model].out, model)
-  if (await spent(w) > LIMIT) { await write(w, id, 0, model); throw new Stop('LIMIT', 402) }
+  const release = () => write(w, id, 0, model).catch(() => {})
+  const total = await spent(w).catch(async (e) => { await release(); throw e })
+  if (total > LIMIT) { await release(); throw new Stop('LIMIT', 402) }
   let msg: Anthropic.Message
   try {
     msg = await ai.messages.create({
@@ -179,7 +181,7 @@ async function ask(ai: Anthropic, w: Who, model: Model, b: Body): Promise<Out> {
     })
   } catch (e) {
     // An answer that never came back after a time-out may still be billed, so its share stays set aside.
-    if (e instanceof Anthropic.APIError && e.status) await write(w, id, 0, model).catch(() => {})
+    if (e instanceof Anthropic.APIError && e.status) await release()
     throw e
   }
   // If this write fails the higher, set-aside figure stands.

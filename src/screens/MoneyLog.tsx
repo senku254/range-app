@@ -22,7 +22,7 @@ export async function logPreset(p: Preset) {
   if (!p.amount) { openMoneyLog({ mode: 'spend', note: p.label, category: p.category }); return false }
   const id = await db.money.add({ kind: 'spent', amount: p.amount, note: p.label, payee: p.label, category: p.category, preset: p.label, alt: p.alt, date: ymd(), createdAt: Date.now() })
   vibrate(25)
-  const warn = await weekWarningNow()
+  const warn = await weekWarningNow().catch(() => null)
   toast(`${p.label}, KES ${kes(p.amount)} logged.${warn ? ` ${weekWarningLine(warn)}` : ''}`.replace(/\.$/, ''), () => db.money.delete(id))
   return true
 }

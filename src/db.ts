@@ -161,6 +161,9 @@ export const db = new RangeDB()
 // A newer RANGE opened in another window or tab: let go of the database so it can upgrade, then reload into it.
 db.on('versionchange', () => { db.close(); location.reload() })
 
+/** Conversations go 30 days after their last message. With Sync on, the cloud copy goes with them. */
+export const dropOldChats = () => db.chats.where('updatedAt').below(Date.now() - 30 * 86400_000).delete()
+
 export async function getKV<T>(key: string, fallback: T): Promise<T> {
   const r = await db.kv.get(key)
   return (r?.value as T) ?? fallback

@@ -54,7 +54,7 @@ export default function Assistant({ route, where, sub, first, beside, onClose }:
   const asked = useRef(-1)
 
   const ask = async (q: string, to = id) => {
-    if (!q.trim() || busy) return
+    if (!q.trim() || (busy && to !== null)) return
     setText(''); setList(false)
     setId(await send(q, about, to ?? undefined))
   }

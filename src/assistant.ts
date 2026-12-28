@@ -1,6 +1,7 @@
 import { snapshot } from './ai'
 import { db, type Chat, type ChatMessage, type Suggestion } from './db'
 import { ymd } from './lib'
+import { parseYmd } from './life'
 import { orderRefs, queueOf } from './money'
 import { nameShield } from './names'
 import { identity } from './sync'
@@ -11,7 +12,6 @@ import { identity } from './sync'
   as a suggestion, and only `approve` below ever writes one to your records.
 */
 
-const KEEP_DAYS = 30
 /** A conversation picks up where it left off for this long; after that the button opens a new one. */
 const SAME_CHAT_MS = 6 * 3600_000
 /** Older turns stay in the conversation on screen but aren't sent again. */
@@ -72,7 +72,7 @@ export function readSuggestions(raw: unknown, refs: { goals: { id: string }[]; w
     if (s.kind === 'tasks' && Array.isArray(s.tasks)) {
       const tasks = (s.tasks as Record<string, unknown>[]).slice(0, 12).flatMap((t) => {
         const name = typeof t?.title === 'string' ? show(t.title).trim().slice(0, 200) : ''
-        const date = typeof t?.date === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(t.date) && t.date >= today ? t.date : today
+        const date = typeof t?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && ymd(parseYmd(t.date)) === t.date && t.date >= today ? t.date : today
         return name ? [{ title: name, date }] : []
       })
       if (tasks.length) out.push({ kind: 'tasks', title, tasks, state: 'open' })
@@ -162,9 +162,6 @@ export async function answer(id: number, where: string) {
     await push(id, { who: 'range', text: a.text, at: Date.now(), from: a.from.length ? a.from : undefined, suggestions: a.suggestions.length ? a.suggestions : undefined })
   } catch (e) { faults.set(id, assistantError(e)) } finally { waiting.delete(id); changed() }
 }
-
-/** Conversations go 30 days after their last message, here and in your cloud copy. */
-export const dropOldChats = () => db.chats.where('updatedAt').below(Date.now() - KEEP_DAYS * 86400_000).delete()
 
 /* ───────────── approving ───────────── */
 

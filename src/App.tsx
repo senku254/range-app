@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, getKitOn, getKV } from './db'
+import { db, dropOldChats, getKitOn, getKV } from './db'
 import { planDue, type FocusRun } from './day'
 import { ymd } from './lib'
 import { isMpesa } from './money'
@@ -9,7 +9,6 @@ import Boundary from './ui/Boundary'
 import { FocusWatcher } from './ui/day'
 import { useMedia, useNow, useReturns } from './ui/hooks'
 import { Toaster } from './ui/toast'
-import { dropOldChats } from './assistant'
 import Assistant, { AssistantButton } from './screens/Assistant'
 import CaptureSheet, { type SortInit } from './screens/CaptureSheet'
 import EveningClose from './screens/EveningClose'
@@ -92,7 +91,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const f = () => { const n = readHash(); setNav(n); setMenu(false); if (n.capture) setCapture(true); if (n.ask) setAsk({ q: '', n: 0 }) }
+    const f = () => { const n = readHash(); setNav(n); setMenu(false); if (n.capture) setCapture(true); if (n.ask) setAsk({ q: '', n: 0 }); else if (n.route === 'wake') setAsk(null) }
     addEventListener('hashchange', f)
     return () => removeEventListener('hashchange', f)
   }, [])

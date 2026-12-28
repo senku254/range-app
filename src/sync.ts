@@ -1,6 +1,6 @@
 import type { SupabaseClient, Session } from '@supabase/supabase-js'
 import type { Table } from 'dexie'
-import { db, keepDeviceOnly, repairPots, stripDeviceOnly } from './db'
+import { db, dropOldChats, keepDeviceOnly, repairPots, stripDeviceOnly } from './db'
 import { upgradeMoney } from './upgrade'
 
 /*
@@ -252,6 +252,7 @@ export async function linkFromCloud() {
   writeConfig({ ...readConfig()!, linked: true, lastPull: rows.length ? rows[rows.length - 1].synced_at : undefined, lastSync: Date.now() })
   // After linking, so what it changes goes back up to the cloud copy.
   await upgradeMoney()
+  await dropOldChats()
   setStatus({ state: 'idle', lastSync: Date.now() })
 }
 
