@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, PHASES } from '../db'
+import { db, getKitOn, PHASES } from '../db'
 import { kes, vibrate } from '../lib'
 import { Check, Icon, Seg } from '../ui/bits'
 import { Tilt } from '../ui/depth'
@@ -10,13 +10,16 @@ import { LineHead } from '../ui/day'
 type T = 'steps' | 'plan' | 'bookings'
 const TABS = [['steps', 'Next steps'], ['plan', 'The plan'], ['bookings', 'Bookings']] as const
 const SUB: Record<T, string> = {
-  steps: 'The next 90 days, in order. The first open step is what Today suggests as your one thing.',
+  steps: 'The next 90 days, in order.',
   plan: 'Build demand, then buy gear. Five phases, and what has to be true before each one.',
   bookings: 'Who has what, and when it comes back.',
 }
 
 export default function Kit({ sub }: { sub?: string }) {
   const [tab, setTab] = useState<T>(TABS.some(([k]) => k === sub) ? sub as T : 'steps')
+  const on = useLiveQuery(() => getKitOn(), [])
+  if (on === undefined) return null
+  if (!on) return <PageHero art="ventures" title="RANGE Kit is on hold" sub="Everything in it is kept. Bring it back from Settings whenever you’re ready."><a className="btn" href="#/settings">Open Settings</a></PageHero>
   return (
     <>
       <PageHero art="ventures" title="RANGE Kit" sub={SUB[tab]} />

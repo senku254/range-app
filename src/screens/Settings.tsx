@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, exportAll, getKV, importAll, setKV } from '../db'
+import { db, exportAll, getKitOn, getKV, importAll, setKV } from '../db'
 import { buildIcs, download, notify, ymd } from '../lib'
 import { askRange, aiErrorText } from '../ai'
 import { Wordmark } from '../ui/bits'
@@ -8,6 +8,8 @@ import SyncSettings from './SyncSettings'
 import ReminderSettings from './ReminderSettings'
 import CalendarSettings from './CalendarSettings'
 import { afterImport } from '../sync'
+import { setKitOn, upgradeMoney } from '../upgrade'
+import { Check } from '../ui/bits'
 
 const Section = ({ title, children, id }: { title: string; children: React.ReactNode; id?: string }) => (
   <section id={id} className="sec c6">
@@ -28,6 +30,7 @@ export default function Settings() {
   const focusMinutes = useLiveQuery(() => getKV('focusMinutes', 30), [])
   const model = useLiveQuery(() => getKV('model', 'gemini-flash-latest'), [])
   const hasKey = useLiveQuery(() => getKV('geminiKey', '').then(Boolean), [])
+  const kitOn = useLiveQuery(() => getKitOn(), [])
   const [key, setKey] = useState('')
   const [aiMsg, setAiMsg] = useState('')
   const [perm, setPerm] = useState(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported')
@@ -79,6 +82,12 @@ export default function Settings() {
         {aiMsg && <div style={{ fontSize: 15, color: 'var(--ochre)' }}>{aiMsg}</div>}
       </Section>
 
+      <Section title="RANGE Kit">
+        <button className="row" role="switch" aria-checked={!!kitOn} onClick={() => setKitOn(!kitOn)} style={{ gap: 14, padding: '12px 14px', border: '1px solid var(--edge)', background: 'transparent', textAlign: 'left' }}>
+          <Check on={!!kitOn} /><span className="stack" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 650 }}>Show RANGE Kit</span><span className="small">{kitOn ? 'It’s in the menu, Tasks and Review. Gigs go to the kit fund.' : 'On hold. Everything in it is kept, and gigs go to your current goal.'}</span></span>
+        </button>
+      </Section>
+
       <Section title="Sync">
         <SyncSettings />
       </Section>
@@ -90,7 +99,7 @@ export default function Settings() {
           <button className="btn sm" onClick={async () => { download(`range-backup-${ymd()}.json`, JSON.stringify(await exportAll(), null, 1), 'application/json'); setMsg('Backup saved to your downloads. Voice recordings and uploaded videos stay on this device, so they are not in the file, and restoring keeps them.') }}>Export backup</button>
           <label className="btn sm" style={{ cursor: 'pointer' }}>Import backup<input type="file" accept="application/json" style={{ display: 'none' }} onChange={async (e) => {
             const f = e.target.files?.[0]; if (!f) return
-            try { await importAll(JSON.parse(await f.text())); await afterImport(); setMsg('Backup restored.') } catch (err) { setMsg(err instanceof Error ? err.message : 'Import failed') }
+            try { await importAll(JSON.parse(await f.text())); await upgradeMoney(); await afterImport(); setMsg('Backup restored.') } catch (err) { setMsg(err instanceof Error ? err.message : 'Import failed') }
           }} /></label>
         </div>
       </Section>

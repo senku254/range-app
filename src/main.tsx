@@ -9,9 +9,10 @@ import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/700.css'
 import './index.css'
 import App from './App'
-import { db, ensureSeed, repairPots } from './db'
+import { db, ensureSeed, getKV, repairPots } from './db'
 import { keepReminders } from './reminders'
-import { initSync } from './sync'
+import { initSync, syncNow } from './sync'
+import { upgradeMoney } from './upgrade'
 import { AppGuard, BootNote } from './ui/Boot'
 
 // Sync hooks go in before seeding so every record gets a device-safe id.
@@ -34,8 +35,14 @@ let blocked = false
 let stage = 'opening your data'
 db.on('blocked', () => { blocked = true; if (!started) root.render(<BootNote kind="blocked" />) })
 const slow = setTimeout(() => { if (!started && !blocked) root.render(<BootNote kind="slow" stage={stage} />) }, 6000)
+// With sync on, get the other device's changes first (five seconds at most), so the one-time money update starts from the latest records.
+const latest = async () => {
+  if (await getKV('moneyV6', false)) return
+  await Promise.race([Promise.resolve(sync).then(syncNow).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000))])
+}
 ensureSeed()
-  .then(() => { stage = 'setting up your pots'; return repairPots() })
+  .then(() => { stage = 'setting up your goals'; return repairPots() })
+  .then(latest).then(upgradeMoney)
   .catch((e) => console.error('RANGE start-up', e))
   .finally(() => { clearTimeout(slow); start() })
 

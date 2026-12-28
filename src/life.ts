@@ -6,13 +6,19 @@ import { addDays, kes, ymd } from './lib'
 export const parseYmd = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d) }
 export const daysBetween = (a: string, b: string) => Math.round((parseYmd(b).getTime() - parseYmd(a).getTime()) / 86400000)
 
-/** Same day next month (or year), clamped to the month's last day: a bill due on the 31st lands on the 30th or 28th. */
-export function nextDue(due: string, cadence: Bill['cadence']) {
+/** "5 Jan" */
+export const shortDay = (d: string) => parseYmd(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+/** "January", from a date or a YYYY-MM month. */
+export const monthOf = (d: string) => parseYmd(`${d.slice(0, 7)}-01`).toLocaleDateString('en-GB', { month: 'long' })
+
+/** Same day next month (or year), clamped to the month's last day: a bill due on the 31st lands on the 30th or 28th.
+ * `day` is the real day of the month, so a bill on the 30th that fell on 28 February goes back to the 30th in March. */
+export function nextDue(due: string, cadence: Bill['cadence'], day = parseYmd(due).getDate(), times = 1) {
   const d = parseYmd(due)
-  const months = cadence === 'yearly' ? 12 : 1
+  const months = (cadence === 'yearly' ? 12 : 1) * times
   const target = new Date(d.getFullYear(), d.getMonth() + months, 1)
   const last = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()
-  target.setDate(Math.min(d.getDate(), last))
+  target.setDate(Math.min(day, last))
   return ymd(target)
 }
 

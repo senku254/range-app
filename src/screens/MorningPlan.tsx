@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKV } from '../db'
 import { addDays, vibrate, ymd } from '../lib'
-import { ASK_AFTER, leftovers, markPlan, nextMonday, NO_FOCUS, planLine, setFocus, settleFocus, settleLeftovers, type Focus, type Leftover, type LeftoverChoice } from '../day'
+import { ASK_AFTER, leftovers, markPlan, nextMonday, NO_FOCUS, planLine, setFocus, settleFocus, settleLeftovers, type Focus, type Leftover, type LeftoverChoice, type RefKind } from '../day'
 import { parseYmd } from '../life'
 import { refreshCalendar } from '../online'
 import { FullHead, LineHead, SwapSheet } from '../ui/day'
+
+/** Why RANGE suggested it, when the pick wasn't yours. */
+const WHY: Record<RefKind, string> = { job: 'Nearest job', task: 'On today’s list', idea: 'An idea you’re working on', errand: 'Errand', kit: 'Next RANGE Kit step' }
 
 /** One minute in the morning: what's left over, and the one thing. Nothing changes until you tap Start the day. */
 export default function MorningPlan({ onDone }: { onDone: () => void }) {
@@ -48,7 +51,7 @@ export default function MorningPlan({ onDone }: { onDone: () => void }) {
           </section>
         )}
         <section className="stack" style={{ gap: 10 }}>
-          <LineHead title="Your one thing" note={focus?.ref?.kind === 'kit' ? 'Next RANGE Kit step' : undefined} />
+          <LineHead title="Your one thing" note={focus?.auto && focus.ref ? WHY[focus.ref.kind] : undefined} />
           <div className="panel between" style={{ padding: 16 }}>
             <span className="shout" style={{ fontSize: (focus?.title.length ?? 0) > 44 ? 17 : 20, lineHeight: 1.12, minWidth: 0, overflowWrap: 'anywhere' }}>{focus?.title || 'Nothing picked yet'}</span>
             <button className="btn" style={{ height: 44 }} onClick={() => setSwap(true)}>{focus?.title ? 'Swap' : 'Choose'}</button>

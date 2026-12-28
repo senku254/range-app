@@ -2,22 +2,23 @@
 
 A personal OS for one person. It's an installable web app (PWA) that runs on a Galaxy S22+ and an HP ZBook from one codebase.
 
-- **Today**: the one thing (with a timer), a slim line for the idea you've spotlit, one task list, and what's safe to spend. RANGE suggests the next open RANGE Kit step as the one thing; **Swap** changes it in one tap. Ten minutes on it makes the day count, and **Mark done** ticks the record it came from.
+- **Today**: the one thing (with a timer), a slim line for the idea you've spotlit, one task list, and what's safe to spend. RANGE suggests what you picked the night before, then the nearest job deadline, a task due today, or an idea you're working on; **Swap** changes it in one tap. Ten minutes on it makes the day count, and **Mark done** ticks the record it came from.
 - **Morning plan**: opens in place of Today the first time you open RANGE after court is logged, or from 8 AM. Leftovers get Today, Later or Delete, then you confirm the one thing. **Skip** is one tap.
 - **Evening close**: optional, offered on Today from 8 PM. Add any spends you missed and pick tomorrow's one thing.
-- **Tasks**: errands, tasks, RANGE Kit steps and job deadlines read as one list, and ticking a line ticks the original. After three rollovers RANGE asks whether you still want a task. It never deletes one by itself.
+- **Tasks**: errands, tasks and job deadlines read as one list, and ticking a line ticks the original. After three rollovers RANGE asks whether you still want a task. It never deletes one by itself.
 - **Weekly targets**: 4 court days, 5 training sessions (court counts), 5 days under the daily cap, and 2 skips. The week starts on Monday. Change them in You.
 - **Wake**: the morning screen. Opens by itself on the first launch around wake time until court is logged.
-- **RANGE Kit**: the next 90 days, the plan (phases and gates), and Bookings, which is a placeholder for now and stores nothing.
+- **RANGE Kit** (on hold): hidden from the menu, Tasks, Review, the one thing and the money plan. Nothing in it is deleted, and **Settings → RANGE Kit** brings it back: the next 90 days, the plan (phases and gates), and Bookings, a placeholder that stores nothing.
 - **Ideas**: every idea gets a board with a moodboard (paste Instagram, Pinterest, YouTube, TikTok or image links and they play right on the board), a shot list (add by hand, paste a list, or let AI draft one) and a brief. **Spotlight** a board and it sits at the top of Today.
-- **Money**: built on a daily cap (KES 750) inside a weekly envelope. **Safe to spend today** is the main number on Money, and a line on Today. One-tap spends for your usual (matatu, Uber boda, work lunch), categories, and a **Big one-off** switch that keeps appliances and the like outside the cap. Tabs:
-  - **Week**: your usual, the week day by day against the cap, where it went, habits to watch (what each Uber boda cost over the matatu), Fuliza, recent entries, and from Sunday evening the money check-in that sweeps what's left to the kit fund.
-  - **Pots**: Business (kit fund, damage reserve) and Personal (emergency, big buys, home, laptop), each with a target, a date, a monthly amount and where it's kept (Ziidi). The emergency target follows your bills and cap. A pot with money in it can't be deleted until the money is moved out.
-  - **Plan**: the payday split (salary at the end of the month onto M-Pesa: bills, pots, family, the everyday envelope, and where the rest goes), bills (a loan drops off after its last month; a bill can log itself when you tap Paid, or leave that to its M-Pesa text), Fuliza, your numbers, and your one-tap spends.
-  - **Wishlist**: things to buy with prices, a 72-hour cooling-off before Bought lights up, and when each is affordable from its pot.
-  - **Month**: money in, spent, into pots, the share kept, spending by category, money in by source, and the 2027 kit fund plan.
-  - **M-Pesa texts**: long-press the text in Messages → Share → RANGE (or paste several in Money → M-Pesa text). RANGE reads the amount, payee, fee, balance and code, guesses the category from the payee (and remembers your corrections), keeps fees as their own line, updates Fuliza (an older text can't bring back a debt you've cleared), and never logs the same code twice, even when one text is pasted twice.
-  - **Income routing**: design-gig money goes 100% to the kit fund; RANGE Kit commission puts 10% in the damage reserve and the rest in the kit fund. A job marked Paid in Studio does the same.
+- **Money**: runs from one real payday to the next, on a daily amount (KES 750 at most) inside a week of seven times that. **Safe to spend today** is the main number on Money, and a line on Today. Tabs:
+  - **Week**: your usual one-tap spends, a Monday reminder to move the week's money from Ziidi to M-Pesa, the week day by day, where it went, habits to watch, Fuliza, recent entries, and from Sunday evening a check-in that moves what's left to your current goal. **Money left** is folded away at the bottom: type what's in M-Pesa and unlocked Ziidi once, and it shows the bills due before payday, family money, everyday money and what's spare. RANGE keeps the balance up to date from what you log.
+  - **Goals**: one fills at a time, in an order you choose. Each has a price and, for an upgrade, what selling the old one should bring in; RANGE only suggests selling once your savings and that sale cover it. The home goal is your wishlist added up, and says when each item fits. Emergency fills alongside.
+  - **Plan**: the current stretch and the next payday (you set the date), where the money should sit, the salary split, bills (a loan drops off after its last month), your numbers, Fuliza and your one-tap spends. The split only opens once you log a salary, which starts a new stretch.
+  - **Wishlist**: things to buy with prices, in order, with a 72-hour cooling-off before Bought lights up.
+  - **Month**: money in, spent, into goals, the share kept, spending by category and money in by source.
+  - **Big one-offs** stay out of the week and use spare money first. Once that's gone, the daily amount drops until payday. The form shows the effect before you save, and you can pay from a goal instead.
+  - **M-Pesa texts**: long-press the text in Messages → Share → RANGE (or paste several in Money → M-Pesa text). RANGE reads the amount, payee, fee and code, guesses the category from the payee (and remembers your corrections), keeps fees as their own line, updates Fuliza (an older text can't bring back a debt you've cleared), and never logs the same code twice. Moves between M-Pesa and Ziidi are skipped unless you say they're for a goal.
+  - **Extra money**: gigs, including a job marked Paid in Studio, go to the current goal. While RANGE Kit is switched on they go to the kit fund, and commission puts 10% in the damage reserve.
 - **Studio**: the jobs board (Brief → Refs → Draft → Revisions → Delivered), the **skill library**, the inbox (things Capture couldn't place, plus older notebook pages), and kit notes (Resolve presets, camera notes and prompts in one tab). Jobs carry a fee; **Paid** logs it as gig income.
 - **Skill library** (Studio › Skills): tutorials and references you save from Instagram, TikTok, Pinterest or YouTube, tagged by skill (Resolve and colour, editing, cinematography, filmmaking, videography, Photoshop and design, photography, basketball). RANGE suggests them back when they fit: on a board's **Shoot prep** / **Edit prep** tab (with an AI prep sheet: brief, what to practise from your saves, shots to add), on Studio jobs, and as drills when you log ball skills in You.
   - **Transcripts**: on any saved card, **Listen while it plays** records the embedded video as it plays (the laptop shares the tab's sound; the phone listens through the microphone, so play it out loud), or **Upload the video** file (sound plus a dozen stills from across the clip). Gemini writes the transcript, the steps it teaches and a tip, and those feed the suggestions, prep sheets and Ask RANGE. Uploaded files stay on the device (not synced or backed up); **Free … MB** removes the file and keeps the transcript. Sound is read up to 5 minutes.
@@ -26,7 +27,7 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
 - **Ask RANGE**: Gemini answers from your own records only. The names of people in your check-ins are swapped for "Person 1", "Person 2" before saved records are sent, and put back in the answer. Voice notes and video sound are sent as recorded. (Renters and gear owners will join that list when bookings arrive.) A rule-based briefing still works offline.
 - **Calendar**: your Google Calendar on Today, in the briefing and in Ask RANGE (read-only).
 - **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics, plus up to 8 of your own (any words: a team, a camera, a director), read from Google News.
-- **Review**: week, month and quarter, following the RANGE Kit review cadence: how the week went against your targets, then a few short questions. **Money in detail** folds out for days under the cap, where it went, habits, pots and tips worked out from your own numbers. "Draft with AI" gets the same numbers.
+- **Review**: week, month and quarter, covering how the week went against your targets, then a few short questions. **Money in detail** folds out for days under the cap, where it went, habits, goals and tips worked out from your own numbers. "Draft with AI" gets the same numbers.
 - **You**: training (court counts by itself), habits and sleep, and check-ins with people.
 - **Reminders**: 8 AM to plan the day, 8 PM to close it, and the day before a bill is due, with RANGE closed. See the setup below.
 
@@ -92,7 +93,7 @@ The database checks every five minutes and sends each reminder once a day at mos
 
 ## Keys (laptop)
 
-`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ideas, Money, Studio, RANGE Kit, You, Review, Interests, Ask RANGE) · `Ctrl+Enter` save a capture
+`Ctrl+K` command palette · `N` capture · `1–9` switch screens (Today, Ideas, Money, Studio, You, Review, Interests, Ask RANGE, Settings) · `Ctrl+Enter` save a capture
 
 ## Later
 

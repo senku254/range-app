@@ -28,7 +28,7 @@ export function FullHead({ art, title, action }: { art: string; title: string; a
 
 /* ───────────── the one thing ───────────── */
 
-/** Pick a different one thing: one tap on a RANGE Kit step, a job, an idea or a task, or your own words. */
+/** Pick a different one thing: one tap on a job, an idea or a task, or your own words. */
 export function SwapSheet({ title, current, onPick, onClose }: { title: string; current: string; onPick: (f: Focus) => void; onClose: () => void }) {
   const groups = useLiveQuery(() => focusOptions(), [])
   const [own, setOwn] = useState('')

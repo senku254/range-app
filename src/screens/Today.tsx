@@ -5,7 +5,7 @@ import { kes, ymd } from '../lib'
 import { closeDue, dayList, focusGone, settleFocus } from '../day'
 import { dueText } from '../life'
 import { eventTime, eventsOn, refreshCalendar, type CalCache } from '../online'
-import { DEFAULT_PLAN, envTone, envelope, getFuliza, getPlan, inPaydayWindow } from '../money'
+import { DEFAULT_PLAN, envTone, envelope, getFuliza, getMoneyLeft, getPlan } from '../money'
 import { parseEmbed } from '../embed'
 import { Icon, Seg } from '../ui/bits'
 import { useMedia, useNow } from '../ui/hooks'
@@ -113,17 +113,16 @@ function AddToday({ today }: { today: string }) {
   )
 }
 
-/** What's safe to spend, plus the two money things that can't wait: Fuliza owed and payday. */
+/** What's safe to spend, plus the two money things that can't wait: Fuliza owed and a salary that's waiting to be split. */
 function Money({ today, full }: { today: string; full?: boolean }) {
   const entries = useLiveQuery(() => db.money.where('date').above(ymd(new Date(Date.now() - 10 * 86400000))).toArray(), [])
   const plan = useLiveQuery(() => getPlan(), [])
   const fuliza = useLiveQuery(() => getFuliza(), [])
-  const paydays = useLiveQuery(() => getKV<string[]>('paydaysDone', []), [])
-  if (!entries) return <section style={{ minHeight: full ? 144 : 48 }} aria-busy="true" />
-  const env = envelope(entries, plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today)
-  const payday = plan ? inPaydayWindow(plan.payday) : null
+  const left = useLiveQuery(() => getMoneyLeft(today), [today])
+  if (!entries || !left) return <section style={{ minHeight: full ? 144 : 48 }} aria-busy="true" />
+  const env = envelope(entries, plan?.dailyCap ?? DEFAULT_PLAN.dailyCap, today, left.daily)
   const notes = [
-    payday && paydays && !paydays.includes(payday) && { href: '#/money/plan', text: 'Payday. Split the salary', hot: false },
+    !left.period.split && { href: '#/money/plan', text: 'Your salary is in. Split it', hot: false },
     !!fuliza?.owed && { href: '#/money', text: `Fuliza: KES ${kes(fuliza.owed)} owed${fuliza.due ? `, due ${dueText(fuliza.due, today).toLowerCase()}` : ''}`, hot: true },
   ].filter((n) => !!n)
   return (

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { transcribe, aiErrorText } from '../ai'
-import { db, type Capture, type Job } from '../db'
+import { db, getKitOn, type Capture, type Job } from '../db'
 import { kes, vibrate, ymd } from '../lib'
-import { routeIncome } from '../money'
+import { getIncomeTo, routeIncome } from '../money'
 import { Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs } from '../ui/layout'
@@ -77,7 +77,7 @@ function Jobs() {
 }
 
 /**
- * The fee on a job, and Paid: logs it as design-gig income and, by your rule, moves all of it to the RANGE Kit fund.
+ * The fee on a job, and Paid: logs it as design-gig income and, by your rule, moves all of it to your current goal (or the kit fund, while RANGE Kit is on).
  * RANGE's own jobs aren't gigs, so they log as Other and stay put.
  */
 function JobFee({ j, inline }: { j: Job; inline?: boolean }) {
@@ -88,12 +88,13 @@ function JobFee({ j, inline }: { j: Job; inline?: boolean }) {
     const fee = j.fee
     const gig = !j.client.startsWith('RANGE')
     const createdAt = Date.now(); const date = ymd()
+    const moves = gig ? routeIncome('gig', fee, await getIncomeTo()) : []
     // One transaction that checks paidAt first, so a double tap can't log the fee twice.
     const logged = await db.transaction('rw', db.jobs, db.money, async () => {
       if ((await db.jobs.get(j.id!))?.paidAt) return false
       await db.jobs.update(j.id!, { paidAt: createdAt })
       await db.money.add({ kind: 'earned', amount: fee, note: `${j.code} ${j.title}`, source: gig ? 'gig' : 'other', date, createdAt })
-      if (gig) for (const m of routeIncome('gig', fee)) await db.money.add({ kind: 'saved', amount: m.amount, goalId: m.goalId, note: `${j.title}: ${m.why}`, date, createdAt })
+      for (const m of moves) await db.money.add({ kind: 'saved', amount: m.amount, goalId: m.goalId, note: `${j.title}: ${m.why}`, date, createdAt })
       return true
     })
     if (logged) vibrate([30, 40, 30])
@@ -124,17 +125,18 @@ function JobTips({ title, kind, stage }: { title: string; kind: string; stage: n
 function JobForm({ onDone, count }: { onDone: () => void; count: number }) {
   const [title, setTitle] = useState(''); const [client, setClient] = useState('CLIENT'); const [kind, setKind] = useState('POSTER'); const [due, setDue] = useState(''); const [fee, setFee] = useState('')
   const inp = {}
+  const kitOn = useLiveQuery(() => getKitOn(), [])
   return (
     <form className="card cut stack" style={{ gap: 14, marginTop: 16, maxWidth: 620 }}
       onSubmit={(e) => { e.preventDefault(); if (!title.trim()) return; db.jobs.add({ code: `J-${String(count + 1).padStart(3, '0')}`, title: title.trim(), client, kind, stage: 0, due, notes: '', fee: Number(fee.replace(/[, ]/g, '')) || undefined, createdAt: Date.now() }); onDone() }}>
       <label className="stack" style={{ gap: 6 }}><L>Title</L><input className="input" style={inp} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Match poster, client draft" /></label>
       <div className="row" style={{ gap: 8 }}>
-        <label className="stack" style={{ gap: 6, flex: 1 }}><L>For</L><select className="input" style={inp} value={client} onChange={(e) => setClient(e.target.value)}><option value="CLIENT">Client</option><option value="PERSONAL">Personal</option><option value="RANGE KIT">RANGE Kit</option><option>RANGE</option></select></label>
+        <label className="stack" style={{ gap: 6, flex: 1 }}><L>For</L><select className="input" style={inp} value={client} onChange={(e) => setClient(e.target.value)}><option value="CLIENT">Client</option><option value="PERSONAL">Personal</option>{kitOn && <option value="RANGE KIT">RANGE Kit</option>}<option>RANGE</option></select></label>
         <label className="stack" style={{ gap: 6, flex: 1 }}><L>Kind</L><select className="input" style={inp} value={kind} onChange={(e) => setKind(e.target.value)}><option value="POSTER">Poster</option><option value="EDIT">Edit</option><option value="FILM">Film</option><option value="DESIGN">Design</option><option value="CONTENT">Content</option></select></label>
       </div>
       <div className="row" style={{ gap: 8 }}>
         <label className="stack" style={{ gap: 6, flex: 1 }}><L>Due</L><input className="input" style={inp} type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
-        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Fee, KES</L><input className="input" style={inp} inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="Paid to the kit fund" /></label>
+        <label className="stack" style={{ gap: 6, flex: 1 }}><L>Fee, KES</L><input className="input" style={inp} inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value)} placeholder={kitOn ? 'Paid to the kit fund' : 'Goes to your goal'} /></label>
       </div>
       <div className="row" style={{ gap: 8 }}><button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn ochre" style={{ flex: 2 }}>Add job</button></div>
     </form>

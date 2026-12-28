@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { db, getKV, setKV } from '../db'
 import { ymd } from '../lib'
-import { go, NAV } from '../App'
+import { go, useNav } from '../App'
 import { Icon } from '../ui/bits'
 import { toast } from '../ui/toast'
 import { openMoneyLog } from './MoneyLog'
@@ -11,9 +11,10 @@ interface Cmd { label: string; hint: string; run: () => void }
 export default function Palette({ onClose, onCapture }: { onClose: () => void; onCapture: () => void }) {
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
+  const nav = useNav()
   const cmds: Cmd[] = useMemo(() => [
     { label: 'Capture', hint: 'N', run: onCapture },
-    ...NAV.map((n, i) => ({ label: n.sub ? `${n.label}: ${n.sub}` : n.label, hint: i < 9 ? String(i + 1) : '', run: () => go(n.r) })),
+    ...nav.map((n, i) => ({ label: n.sub ? `${n.label}: ${n.sub}` : n.label, hint: i < 9 ? String(i + 1) : '', run: () => go(n.r) })),
     { label: 'Tasks and errands', hint: '', run: () => go('tasks') },
     { label: 'Plan the day', hint: '', run: () => go('plan') },
     { label: 'Close the day', hint: '', run: () => go('close') },
@@ -24,7 +25,7 @@ export default function Palette({ onClose, onCapture }: { onClose: () => void; o
     { label: 'Bills', hint: '', run: () => { location.hash = '#/money/plan' } },
     { label: 'Wake screen', hint: '', run: () => go('wake') },
     { label: 'Start the one thing', hint: '', run: async () => { await setKV('focusRun', { startedAt: Date.now(), minutes: await getKV('focusMinutes', 30) }); go('today') } },
-  ], [onCapture])
+  ], [onCapture, nav.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const list = cmds.filter((c) => c.label.toLowerCase().includes(q.toLowerCase()))
   const extra: Cmd[] = q.trim() ? [
     { label: `Add “${q.trim()}” to today`, hint: '', run: async () => { const id = await db.tasks.add({ title: q.trim(), tag: 'TASK', date: ymd(), done: false, createdAt: Date.now() }); toast('Added to today', () => db.tasks.delete(id)) } },
