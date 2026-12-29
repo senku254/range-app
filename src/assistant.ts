@@ -1,10 +1,11 @@
 import { snapshot, type Refs } from './ai'
-import { db, type Chat, type ChatMessage, type IdeaItem, type Question, type Suggestion } from './db'
+import { db, type Chat, type ChatMessage, type IdeaItem, type Question, type Save, type Suggestion } from './db'
 import { SIZES } from './ideas'
 import { ymd } from './lib'
 import { parseYmd } from './life'
 import { queueOf } from './money'
 import { nameShield } from './names'
+import { drillName, ENOUGH, isDrill, sessionMinutes, startRoutine } from './routine'
 import { identity } from './sync'
 
 /*
@@ -25,7 +26,7 @@ export const openAssistant = (question = '') => dispatchEvent(new CustomEvent('r
 
 export interface Usage { usedKes: number; limitKes: number }
 
-async function call(init: RequestInit = {}) {
+export async function call(init: RequestInit = {}) {
   if (!navigator.onLine) throw new Error('OFFLINE')
   const me = await identity()
   if (!me) throw new Error('SIGN_IN')
@@ -71,7 +72,7 @@ const items = (v: unknown) => Array.isArray(v) ? v as Record<string, unknown>[] 
 const pick = <T,>(ref: unknown, letter: string, list: T[]): T | undefined => typeof ref === 'string' && new RegExp(`^${letter}\\d+$`).test(ref) ? list[Number(ref.slice(1)) - 1] : undefined
 
 /** What the server sent, checked against your records. Anything that doesn't fit them is dropped. Exported for tests. */
-export function readSuggestions(raw: unknown, refs: Partial<{ [K in keyof Refs]: { id?: Refs[K][number]['id']; url?: string }[] }>, show: (t: string) => string, today = ymd()): Suggestion[] {
+export function readSuggestions(raw: unknown, refs: Partial<{ [K in keyof Refs]: (K extends 'saves' ? Save : { id?: Refs[K][number]['id'] })[] }>, show: (t: string) => string, today = ymd()): Suggestion[] {
   const out: Suggestion[] = []
   for (const s of Array.isArray(raw) ? raw.slice(0, 3) as Record<string, unknown>[] : []) {
     const title = typeof s?.title === 'string' ? show(s.title).trim().slice(0, 120) : ''
@@ -92,6 +93,18 @@ export function readSuggestions(raw: unknown, refs: Partial<{ [K in keyof Refs]:
       // A board holds links, so only saves that have one can go on it.
       const saves = [...new Set((Array.isArray(s.saves) ? s.saves : []).flatMap((r) => { const v = pick(r, 's', refs.saves ?? []); return v?.url ? [v.id as number] : [] }))].slice(0, 4)
       if (idea !== undefined && (brief || shots.length)) out.push({ kind: 'idea_draft', title, idea, brief, shots, saves, state: 'open' })
+    }
+    if (s.kind === 'routine') {
+      const saves = refs.saves ?? []
+      // Only drills from the library that have steps, whatever came back.
+      const sessions = items(s.sessions).slice(0, 6).flatMap((x) => {
+        const drills = items(x?.drills).slice(0, 5).flatMap((d) => {
+          const v = pick(d?.save, 's', saves), min = Math.round(Number(d?.minutes))
+          return v && isDrill(v) ? [{ save: v.id!, title: drillName(v), minutes: min > 0 ? Math.min(45, Math.max(2, min)) : 10 }] : []
+        })
+        return drills.length ? [{ name: line(x?.name, show, 40) || 'Session', drills }] : []
+      })
+      if (sessions.length && saves.filter(isDrill).length >= ENOUGH) out.push({ kind: 'routine', title, ids: [...new Set(sessions.flatMap((x) => x.drills.map((d) => d.save)))], sessions, state: 'open' })
     }
     if ((s.kind === 'wishlist_order' || s.kind === 'goal_order') && Array.isArray(s.refs)) {
       const all = (s.kind === 'goal_order' ? refs.goals : refs.wishes) ?? [], letter = s.kind === 'goal_order' ? 'g' : 'w'
@@ -150,7 +163,8 @@ export async function draftReview(request: string, boxes: [key: string, question
 const DID = { open: 'not answered yet', done: 'approved', no: 'turned down' }
 /** What a suggestion held, so "make the third shot wider" has something to go on. */
 const held = (s: Suggestion) => s.kind === 'tasks' ? ` ${s.tasks.map((t) => `${t.date} ${t.title}`).join('; ')}.`
-  : s.kind === 'idea_draft' ? ` Brief: ${s.brief} Shots: ${s.shots.map((x) => `${x.size} ${x.text}`).join('; ') || 'none'}.` : ''
+  : s.kind === 'idea_draft' ? ` Brief: ${s.brief} Shots: ${s.shots.map((x) => `${x.size} ${x.text}`).join('; ') || 'none'}.`
+  : s.kind === 'routine' ? ` ${s.sessions.map((x) => `${x.name}, ${sessionMinutes(x)} min: ${x.drills.map((d) => `${d.title} ${d.minutes} min`).join(', ')}`).join('; ')}.` : ''
 const asTurn = (m: ChatMessage): Turn => ({
   role: m.who === 'me' ? 'user' : 'assistant',
   text: [m.text,
@@ -178,9 +192,10 @@ export const recentChat = async () => {
 const push = (id: number, m: ChatMessage, idea?: number) => db.transaction('rw', db.chats, async () => {
   const c = await db.chats.get(id)
   if (!c) return false
-  // A new draft for a board takes over from the one before it, so only one can be added.
-  const drafts = new Set((m.suggestions ?? []).flatMap((s) => s.kind === 'idea_draft' ? [s.idea] : []))
-  const before = drafts.size ? c.messages.map((x) => x.suggestions ? { ...x, suggestions: x.suggestions.map((s) => s.kind === 'idea_draft' && s.state === 'open' && drafts.has(s.idea) ? { ...s, state: 'no' as const } : s) } : x) : c.messages
+  // A new draft for a board, or a new routine, takes over from the one before it, so only one can be added.
+  const draftOf = (s: Suggestion) => s.kind === 'idea_draft' ? `board ${s.idea}` : s.kind === 'routine' ? s.kind : ''
+  const drafts = new Set((m.suggestions ?? []).map(draftOf).filter(Boolean))
+  const before = drafts.size ? c.messages.map((x) => x.suggestions ? { ...x, suggestions: x.suggestions.map((s) => s.state === 'open' && drafts.has(draftOf(s)) ? { ...s, state: 'no' as const } : s) } : x) : c.messages
   await db.chats.update(id, { messages: [...before, m], updatedAt: m.at, ...(idea !== undefined && { idea }) })
   return true
 })
@@ -251,6 +266,7 @@ export async function approve(s: Suggestion): Promise<() => Promise<unknown>> {
     return () => db.tasks.bulkDelete(ids)
   }
   if (s.kind === 'idea_draft') return addToBoard(s)
+  if (s.kind === 'routine') return startRoutine(s.title, s.sessions)
   if (s.kind === 'goal_order') {
     return db.transaction('rw', db.goals, async () => {
       // Read again: goals bought or added since keep a place, after the ones named.
@@ -260,6 +276,7 @@ export async function approve(s: Suggestion): Promise<() => Promise<unknown>> {
       return () => db.transaction('rw', db.goals, async () => { for (const g of now) await db.goals.update(g.id, { queue: g.queue }) })
     })
   }
+  if (s.kind !== 'wishlist_order') throw new Error('UNKNOWN')
   return db.transaction('rw', db.board, async () => {
     const now = (await db.board.toArray()).filter((b) => b.status === 'next').sort((a, b) => a.order - b.order)
     const next = arrange(now, s.ids, (w) => w.id!)

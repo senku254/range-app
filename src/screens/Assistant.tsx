@@ -6,6 +6,7 @@ import { answer, approve, faultOf, getVersion, isWaiting, openQuestions, recentC
 import { db, getKV, type Chat, type ChatMessage, type Question, type Suggestion } from '../db'
 import { SIZES } from '../ideas'
 import { kes, vibrate, ymd } from '../lib'
+import { answerOffer, currentRoutine } from '../routine'
 import { shortDay } from '../life'
 import { Icon, Mascot } from '../ui/bits'
 import { useDialog } from '../ui/hooks'
@@ -15,7 +16,7 @@ const START: Record<string, string[]> = {
   money: ['Where did my money go this month?', 'How far is my current goal?', 'What could I cut to reach it sooner?'],
   you: ['Any patterns in my sleep, training and habits?', 'What should I train next this week?', 'Who should I check in with?'],
   tasks: ['What should I do first today?', 'Break my biggest task into steps', 'What have I been putting off?'],
-  studio: ['What’s the next step on my jobs?', 'Does anything clash with my calendar?', 'What should I practise from my saves?'],
+  studio: ['What’s the next step on my jobs?', 'What should I practise from my saves?', 'Build me a routine from my saved drills'],
   ideas: ['Which idea should I work on next?', 'Which idea could I shoot this week?', 'What have I saved that fits my ideas?'],
   board: ['Help me develop this idea', 'What should I shoot first?', 'What have I saved that fits this?'],
   review: ['How is this week going so far?', 'Where did my money go this month?', 'How has my training and sleep been?'],
@@ -60,7 +61,7 @@ export default function Assistant({ route, where, sub, first, beside, onClose }:
 
   const open = busy ? undefined : openQuestions(chat)
   const last = chat?.messages.at(-1)
-  const drafted = last?.who === 'range' && !!last.suggestions?.some((s) => s.kind === 'idea_draft' && s.state === 'open')
+  const drafted = last?.who === 'range' && !!last.suggestions?.some((s) => (s.kind === 'idea_draft' || s.kind === 'routine') && s.state === 'open')
   const ask = async (q: string, to = id) => {
     if (!q.trim() || (busy && to !== null)) return
     setText(''); setList(false)
@@ -198,12 +199,12 @@ function Asked({ qs, live, draft, onPick }: { qs: Question[]; live: boolean; dra
 /** What it searched for, word for word, and the pages the answer came from. */
 const Sources = ({ web }: { web: NonNullable<ChatMessage['web']> }) => (
   <div className="ai-web">
-    <span className="small">Searched the web for {web.asked.map((q) => `“${q}”`).join(' and ')}</span>
+    <span className="small">{/^https?:/.test(web.asked[0]) ? 'Opened the page you pasted' : <>Searched the web for {web.asked.map((q) => `“${q}”`).join(' and ')}</>}</span>
     {web.sources.map((s) => <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer"><span>{s.title}</span><span className="small">{new URL(s.url).hostname.replace(/^www\./, '')}</span></a>)}
   </div>
 )
 
-const YES: Record<Suggestion['kind'], string> = { tasks: 'Add them', idea_draft: 'Add to board', wishlist_order: 'Move it', goal_order: 'Change the order' }
+const YES: Record<Suggestion['kind'], string> = { tasks: 'Add them', idea_draft: 'Add to board', routine: 'Save routine', wishlist_order: 'Move it', goal_order: 'Change the order' }
 const SIZE = Object.fromEntries(SIZES)
 
 /** A suggested change. What's listed is read from your own records, so the card shows exactly what approving does. */
@@ -212,7 +213,9 @@ function Card({ s, chat, at: [m, k], here, onChange, onGo }: { s: Suggestion; ch
   const rows = useLiveQuery(async () => {
     if (s.kind === 'tasks') return s.tasks.map((t) => [t.date === ymd() ? 'Today' : shortDay(t.date), t.title])
     if (s.kind === 'idea_draft') return s.shots.map((x) => [SIZE[x.size], x.text])
+    if (s.kind === 'routine') return s.sessions.map((x) => [x.name, x.drills.map((d) => d.title).join(', then ')])
     if (s.kind === 'goal_order') return (await db.goals.bulkGet(s.ids)).flatMap((g, i) => g ? [[`${i + 1}`, g.name]] : [])
+    if (s.kind !== 'wishlist_order') return []
     return (await db.board.bulkGet(s.ids)).flatMap((w, i) => w ? [[`${i + 1}`, `${w.name}${w.price ? `, KES ${kes(w.price)}` : ''}`]] : [])
   }, [s])
   // The board or job it's for, and the saves it would add, by their own names.
@@ -220,27 +223,32 @@ function Card({ s, chat, at: [m, k], here, onChange, onGo }: { s: Suggestion; ch
     if (s.kind === 'idea_draft') { const i = await db.ideas.get(s.idea); return { name: i?.title, notes: !!i?.brief.trim(), saves: (await db.saves.bulkGet(s.saves)).flatMap((v) => v ? [v.title || v.note || 'Saved link'] : []) } }
     return { name: s.kind === 'tasks' && s.job !== undefined ? (await db.jobs.get(s.job))?.title : undefined, notes: false, saves: [] }
   }, [s])
-  const draft = s.kind === 'idea_draft'
+  const draft = s.kind === 'idea_draft', routine = s.kind === 'routine'
+  const replaces = useLiveQuery(async () => routine && s.state === 'open' ? (await currentRoutine())?.title : undefined, [routine, s.state])
   const yes = async () => {
     setBusy(true)
     try {
       const undo = await approve(s)
       await setSuggestion(chat, m, k, 'done')
       vibrate([30, 40, 30])
-      toast(s.kind === 'tasks' ? (s.tasks.length === 1 ? 'Task added' : `${s.tasks.length} ${s.job !== undefined ? 'steps' : 'tasks'} added`) : draft ? 'Added to the board' : 'Order changed', async () => { await undo(); await setSuggestion(chat, m, k, 'open') })
+      toast(s.kind === 'tasks' ? (s.tasks.length === 1 ? 'Task added' : `${s.tasks.length} ${s.job !== undefined ? 'steps' : 'tasks'} added`) : draft ? 'Added to the board' : routine ? 'Saved in You, under Training' : 'Order changed', async () => { await undo(); await setSuggestion(chat, m, k, 'open') })
     } catch { toast('That didn’t save, and nothing was changed. Try again.') } finally { setBusy(false) }
   }
+  // A kind this version doesn't know, from a newer RANGE on the other device.
+  if (!(s.kind in YES)) return <div className="ai-card"><h3>{(s as Suggestion).title}</h3><p className="small">Update RANGE on this device to see this one.</p></div>
   return (
     <div className="ai-card">
       <h3>{draft && about?.name ? `Draft for ${about.name}` : s.title}</h3>
       {s.kind === 'tasks' && about?.name && <p className="small">Steps for {about.name}</p>}
       {draft && s.brief && <p className="ai-brief">{s.brief}</p>}
-      {!!rows?.length && <ul>{rows.map(([a, b], i) => <li key={i} className={s.kind === 'tasks' ? '' : draft ? 'size' : 'nth'}><span>{a}</span><span>{b}</span></li>)}</ul>}
+      {!!rows?.length && <ul>{rows.map(([a, b], i) => <li key={i} className={s.kind === 'tasks' ? '' : draft || routine ? 'size' : 'nth'}><span>{a}</span><span>{b}</span></li>)}</ul>}
       {!!about?.saves.length && <div><h4>From your library, for the moodboard</h4><ul>{about.saves.map((t, i) => <li key={i}>{t}</li>)}</ul></div>}
+      {routine && s.state === 'open' && <p className="small">Built only from your saves. You pick the days.{replaces && ` It takes over from “${replaces}”, which stays under Earlier routines.`}</p>}
       {draft && s.state === 'open' && about?.notes && <p className="small">The brief you have now stays underneath.</p>}
       {s.state === 'open'
-        ? <div className="row" style={{ gap: 8 }}><button className="btn primary cut stamp" disabled={busy} onClick={yes}>{s.kind === 'tasks' && s.tasks.length === 1 ? 'Add it' : YES[s.kind]}</button>{draft ? <button className="btn" disabled={busy} onClick={onChange}>Change it</button> : <button className="btn" disabled={busy} onClick={() => setSuggestion(chat, m, k, 'no')}>Not now</button>}</div>
+        ? <div className="row" style={{ gap: 8 }}><button className="btn primary cut stamp" disabled={busy} onClick={yes}>{s.kind === 'tasks' && s.tasks.length === 1 ? 'Add it' : YES[s.kind]}</button>{draft ? <button className="btn" disabled={busy} onClick={onChange}>Change it</button> : <button className="btn" disabled={busy} onClick={() => { void setSuggestion(chat, m, k, 'no'); if (routine) void answerOffer('no') }}>Not now</button>}</div>
         : draft && s.state === 'done' && here !== s.idea ? <a className="textbtn" style={{ alignSelf: 'flex-start' }} href={`#/ideas/${s.idea}`} onClick={onGo}>Open the board</a>
+        : routine && s.state === 'done' ? <a className="textbtn" style={{ alignSelf: 'flex-start' }} href="#/you/training" onClick={onGo}>Pick the days</a>
         : <span className="small">{s.state === 'done' ? (draft ? 'On the board' : 'Done') : draft ? 'Replaced by a newer draft' : 'Left as it was'}</span>}
     </div>
   )

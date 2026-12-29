@@ -22,8 +22,12 @@ export default defineConfig({
           { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
-        // Lets Instagram, TikTok, Pinterest and YouTube share straight to RANGE on Android.
-        share_target: { action: '/', method: 'GET', params: { title: 'share_title', text: 'share_text', url: 'share_url' } },
+        // Lets Instagram, TikTok, Pinterest and YouTube share links straight to RANGE on Android, and the gallery share
+        // a screen recording. public/share-sw.js receives both.
+        share_target: {
+          action: '/share', method: 'POST', enctype: 'multipart/form-data',
+          params: { title: 'share_title', text: 'share_text', url: 'share_url', files: [{ name: 'media', accept: ['video/*', 'audio/*', '.mp4', '.mov', '.webm', '.m4a', '.mp3'] }] },
+        },
         shortcuts: [
           { name: 'Capture', url: '/#/capture', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
           { name: 'Today', url: '/#/today', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
@@ -32,8 +36,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,webp,woff2,svg}'],
-        // Shows reminders that arrive with RANGE closed.
-        importScripts: ['/push-sw.js'],
+        // Shows reminders that arrive with RANGE closed, and takes in what other apps share.
+        importScripts: ['/push-sw.js', '/share-sw.js'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
       },

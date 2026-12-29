@@ -7,7 +7,9 @@ import { getFuliza, moneySnapshot, orderRefs } from './money'
 import { nameShield } from './names'
 import { planLine } from './day'
 import { bodyPatterns } from './patterns'
+import { drills, routineLines } from './routine'
 import { ideaContext, SKILLS, suggest } from './skills'
+import type { Still } from './listen'
 
 const STAGE = ['brief', 'refs', 'draft', 'revisions', 'delivered']
 const one = (t: string) => t.replace(/\s+/g, ' ').trim()
@@ -32,7 +34,7 @@ export async function snapshot(boardId?: number) {
   ])
   const kitOn = await getKitOn()
   const [cal, feed] = await Promise.all([getKV<CalCache | null>('calendarCache', null), getKV<FeedCache | null>('feedCache', null)])
-  const [bodyLife, patterns, clash, order, board] = await Promise.all([bodyLifeSnapshot(), bodyPatterns(today), clashes(today), orderRefs(), boardId ? db.ideas.get(boardId) : undefined])
+  const [bodyLife, patterns, clash, order, board, ball, routine] = await Promise.all([bodyLifeSnapshot(), bodyPatterns(today), clashes(today), orderRefs(), boardId ? db.ideas.get(boardId) : undefined, drills(), routineLines(today)])
   const [shots, ideas, recent, items, near] = await Promise.all([
     db.ideaItems.where('kind').equals('SHOT').toArray(),
     db.ideas.filter((i) => i.status !== 'done' || i.id === boardId).toArray(),
@@ -40,8 +42,9 @@ export async function snapshot(boardId?: number) {
     board ? db.ideaItems.where('ideaId').equals(board.id!).sortBy('order') : [],
     board ? suggest(ideaContext(board), 6, board.id) : [],
   ])
-  // Saves that fit the open board go along even when they're older than the last sixty.
-  const older = await db.saves.bulkGet(near.filter((n) => n.kind === 'save' && !recent.some((s) => s.id === n.id)).map((n) => n.id))
+  // Saves that fit the open board, and drills with steps, go along even when they're older than the last sixty.
+  const also = [...near.filter((n) => n.kind === 'save').map((n) => n.id), ...ball.slice(0, 40).map((s) => s.id!)]
+  const older = await db.saves.bulkGet([...new Set(also)].filter((id) => !recent.some((s) => s.id === id)))
   const saves = [...recent, ...older.filter((s): s is Save => !!s)]
   const jobs = allJobs.filter((j) => j.stage < 4).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'))
   // Each job and board leads with the next thing to do on it, the way Money leads with the next thing to buy.
@@ -73,16 +76,18 @@ export async function snapshot(boardId?: number) {
     ...(board && { openBoard: {
       ref: `i${ideas.findIndex((i) => i.id === board.id) + 1}`, title: board.title, kind: board.kind.toLowerCase(), stage: board.status, forDate: board.due || 'none', brief: board.brief.slice(0, 3000) || '(empty)',
       shots: items.filter((x) => x.kind === 'SHOT').map((x) => `${x.size ?? 'MED'} ${x.text}${x.done ? ' (got it)' : ''}`),
-      moodboard: items.filter((x) => x.kind === 'REF').map((x) => [x.title, x.text].filter(Boolean).join(': ') || x.url || '').slice(0, 30),
+      moodboard: [...items.filter((x) => x.kind === 'REF').map((x) => [x.title, x.text].filter(Boolean).join(': ') || x.url || ''), ...saves.filter((s) => s.idea === board.id).map((s) => `${s.title || s.note} (from the library)`)].slice(0, 30),
       savesThatMayHelp: near.filter((n) => n.kind === 'save').map((n) => `s${saves.findIndex((s) => s.id === n.id) + 1}`),
     } }),
-    skillLibrary: saves.map((s, i) => `s${i + 1} ${s.title || s.note} [${s.skills.join(', ')}]${s.tip ? ` tip: ${s.tip}` : ''}${s.note && s.title ? ` note: ${s.note}` : ''}${s.lesson ? ` lesson: ${one(s.lesson).slice(0, 400)}` : ''}${s.tried.length ? ` (tried ${s.tried.length}x)` : ''}`),
+    skillLibrary: saves.map((s, i) => `s${i + 1} ${s.title || s.note} [${s.skills.join(', ')}]${s.tip ? ` tip: ${s.tip}` : ''}${s.note && s.title ? ` note: ${s.note}` : ''}${s.lesson ? ` lesson: ${one(s.lesson).slice(0, 400)}` : ''}${s.tried.length ? ` (tried ${s.tried.length}x)` : ''}${s.lesson ? '' : ' (not read)'}`),
+    drillsWithSteps: ball.slice(0, 40).map((b) => `s${saves.findIndex((s) => s.id === b.id) + 1} ${b.title || b.note}`),
+    routine: routine.length ? routine : 'none yet',
     interestHeadlines: (feed?.items ?? []).slice(0, 10).map((i) => `[${i.topic}] ${i.title}`),
   }
   return { records, refs }
 }
 
-type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
+type Part = { text: string } | { inlineData: { mimeType: string; data: string } } | { fileData: { fileUri: string }; videoMetadata?: { startOffset: string; endOffset: string } }
 
 async function gemini(parts: Part[], system?: string): Promise<string> {
   const key = await getKV<string>('geminiKey', '')
@@ -178,7 +183,7 @@ SKILLS
 export interface Learned { transcript: string; lesson: string; tip: string; skills: string[] }
 
 /** Transcript and the lesson of a saved video, from its sound and (for uploads) stills. */
-export async function learnFromMedia(o: { audio?: Blob; frames?: string[]; title: string; note: string; truncatedAt?: number }): Promise<Learned> {
+export async function learnFromMedia(o: { audio?: Blob; frames?: Still[]; title: string; note: string; truncatedAt?: number }): Promise<Learned> {
   const prompt = LEARN.replace('{IDS}', SKILLS.map((s) => `${s.id} (${s.label})`).join(', '))
   const about = o.audio
     ? o.truncatedAt ? `\n(The sound is the first ${Math.round(o.truncatedAt / 60)} minutes only.)` : ''
@@ -188,8 +193,25 @@ export async function learnFromMedia(o: { audio?: Blob; frames?: string[]; title
     if (o.audio.size > 18 * 1024 * 1024) throw new Error('TOO_LONG')
     parts.push({ inlineData: { mimeType: (o.audio.type || 'audio/webm').split(';')[0], data: await toBase64(o.audio) } })
   }
-  for (const f of o.frames ?? []) parts.push({ inlineData: { mimeType: 'image/jpeg', data: f } })
+  for (const f of o.frames ?? []) parts.push({ inlineData: { mimeType: 'image/jpeg', data: f.data } })
   return parseLearned(await askWithoutNames(text, undefined, parts), SKILLS.map((s) => s.id))
+}
+
+const WATCH = LEARN.replace(/^A filmmaker[^\n]*\n/, 'A filmmaker, editor and designer saved this YouTube video to learn from. Watch it, with its sound.\n').replace('these four parts', 'these three parts').replace(/TRANSCRIPT\n[^\n]*\n/, '').replace('Use the stills for anything shown but not said.', 'Use the picture for anything shown but not said.')
+
+/** What a public YouTube video teaches, straight from its link. `null` when Gemini can't open it: private, unlisted or blocked. */
+export async function learnFromYoutube(id: string, title: string, note: string): Promise<Learned | null> {
+  const text = `${WATCH.replace('{IDS}', SKILLS.map((s) => `${s.id} (${s.label})`).join(', '))}\n\nTITLE: ${title || '(none)'}\nTHEIR NOTE: ${note || '(none)'}`
+  const video = { fileData: { fileUri: `https://www.youtube.com/watch?v=${id}` } }
+  const look = async (part: Part) => parseLearned(await askWithoutNames(text, undefined, [part]), SKILLS.map((s) => s.id))
+  try { return await look(video) } catch (e) {
+    if (e instanceof Error && ['NO_KEY', 'OFFLINE'].includes(e.message)) throw e
+    // Too long for the free allowance in one go: the first twenty minutes usually hold the lesson.
+    try { return await look({ ...video, videoMetadata: { startOffset: '0s', endOffset: '1200s' } }) } catch (e2) {
+      if (e2 instanceof Error && ['LIMIT', 'OFFLINE'].includes(e2.message)) throw e2
+      return null
+    }
+  }
 }
 
 /** Splits the model's four-part answer. Exported for tests. */
@@ -218,6 +240,16 @@ const toBase64 = (b: Blob) => new Promise<string>((ok, bad) => {
 const TRANSCRIBE = `Transcribe this voice note word for word, in the language it was spoken (English, Swahili or Sheng).
 Fix only obvious filler like "um". Keep names, numbers and amounts exactly as said.
 Return only the transcript, with no preamble, labels or quotes. If nothing intelligible was said, return an empty string.`
+
+const HEAR = `This is the sound of a short tutorial or drill video. Write down what's said, word for word, in the language spoken (English, Swahili or Sheng). Drop filler, and leave out song lyrics.
+Return only the words, with no preamble, labels or quotes. If nobody speaks, return an empty string.`
+
+/** What's said in a saved video. */
+export async function transcribeVideo(sound: Blob): Promise<string> {
+  if (sound.size > 18 * 1024 * 1024) throw new Error('TOO_LONG')
+  const out = await gemini([{ text: HEAR }, { inlineData: { mimeType: (sound.type || 'audio/webm').split(';')[0], data: await toBase64(sound) } }])
+  return /^\(?(no speech|empty string|nobody speaks)\)?\.?$/i.test(out) ? '' : out.slice(0, 20000)
+}
 
 /** Turns a recorded voice note into text with Gemini. Clips stay well under the 20 MB inline limit. */
 export async function transcribe(audio: Blob): Promise<string> {
