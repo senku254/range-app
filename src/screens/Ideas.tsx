@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Idea, type IdeaItem, type IdeaKind, type ShotSize } from '../db'
+import { db, type Idea, type IdeaItem, type IdeaKind, type Save, type ShotSize } from '../db'
 import { vibrate, ymd } from '../lib'
 import { dueText } from '../life'
 import { aiErrorText, draftShots, shootPrep } from '../ai'
@@ -8,10 +8,11 @@ import { openAssistant } from '../assistant'
 import { ideaContext, SKILL_LABEL } from '../skills'
 import { SuggestList, useSuggest } from './Skills'
 import { findLinks, LABEL, parseEmbed, resolveShort, type Embed } from '../embed'
-import { addRefs, createIdea, deleteIdea, ideaFromText, KINDS, nextOrder, parseShotLines, SIZES, STATUS_LABEL, STATUSES } from '../ideas'
+import { addRefs, createIdea, deleteIdea, ideaFromText, KINDS, nextOrder, parseShotLines, savesOn, SIZES, STATUS_LABEL, STATUSES } from '../ideas'
 import { Check, Icon, Seg } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs, Section, useToast } from '../ui/layout'
+import { toast as note } from '../ui/toast'
 
 export default function Ideas({ sub }: { sub?: string }) {
   const id = Number(sub)
@@ -23,6 +24,7 @@ export default function Ideas({ sub }: { sub?: string }) {
 function IdeasHome() {
   const ideas = useLiveQuery(() => db.ideas.orderBy('createdAt').reverse().toArray(), [])
   const items = useLiveQuery(() => db.ideaItems.toArray(), [])
+  const saves = useLiveQuery(() => db.saves.filter((s) => s.idea !== undefined).toArray(), [])
   const open = (ideas ?? []).filter((i) => i.status !== 'done').sort((a, b) => Number(b.spotlight) - Number(a.spotlight))
   const done = (ideas ?? []).filter((i) => i.status === 'done')
   return (
@@ -33,7 +35,7 @@ function IdeasHome() {
                     <Section className="c12" label={open.length ? 'Spotlit first' : 'Nothing yet'} title="Boards">
             {open.length ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,300px),1fr))', gap: 'var(--gap)' }}>
-                {open.map((i) => <BoardCard key={i.id} idea={i} items={(items ?? []).filter((x) => x.ideaId === i.id)} />)}
+                {open.map((i) => <BoardCard key={i.id} idea={i} items={(items ?? []).filter((x) => x.ideaId === i.id)} saves={savesOn(i.id!, saves ?? [], items ?? [])} />)}
               </div>
             ) : <div className="card"><p className="empty">Start a board below, or turn a captured idea into one.</p></div>}
           </Section>
@@ -111,8 +113,8 @@ function Inbox() {
   )
 }
 
-export function BoardCard({ idea, items }: { idea: Idea; items: IdeaItem[] }) {
-  const refs = items.filter((i) => i.kind === 'REF')
+function BoardCard({ idea, items, saves }: { idea: Idea; items: IdeaItem[]; saves: Save[] }) {
+  const refs = [...items.filter((i) => i.kind === 'REF'), ...saves]
   const shots = items.filter((i) => i.kind === 'SHOT')
   const got = shots.filter((s) => s.done).length
   return (
@@ -134,14 +136,15 @@ export function BoardCard({ idea, items }: { idea: Idea; items: IdeaItem[] }) {
 }
 
 /** Small tiles for the first few references: real stills where there are any, platform tiles otherwise. */
-export function RefStrip({ refs, max = 6 }: { refs: IdeaItem[]; max?: number }) {
+function RefStrip({ refs, max = 6 }: { refs: (IdeaItem | Save)[]; max?: number }) {
   return (
     <div className="refstrip">
       {refs.slice(0, max).map((r) => {
         const e = parseEmbed(r.url ?? '')
-        return <span key={r.id} className={`refthumb ${e ? ({ instagram: 'ig', pinterest: 'pin', youtube: 'yt', tiktok: 'tt' } as Record<string, string>)[e.platform] ?? '' : ''}`}>
-          {e?.thumb && <img src={e.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
-          <b>{e ? LABEL[e.platform] : 'Link'}</b>
+        const thumb = e?.thumb ?? ('skills' in r ? r.thumb ?? r.poster : undefined)
+        return <span key={`${'skills' in r ? 's' : 'r'}${r.id}`} className={`refthumb ${e ? ({ instagram: 'ig', pinterest: 'pin', youtube: 'yt', tiktok: 'tt' } as Record<string, string>)[e.platform] ?? '' : ''}`}>
+          {thumb && <img src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
+          <b>{e ? LABEL[e.platform] : 'skills' in r ? 'VIDEO' : 'Link'}</b>
         </span>
       })}
       {refs.length > max && <span className="refthumb" style={{ justifyContent: 'center', alignItems: 'center' }}><b>+{refs.length - max}</b></span>}
@@ -157,16 +160,18 @@ function Board({ id }: { id: number }) {
   // null = not found (undefined only while loading)
   const idea = useLiveQuery(async () => (await db.ideas.get(id)) ?? null, [id])
   const items = useLiveQuery(() => db.ideaItems.where('ideaId').equals(id).sortBy('order'), [id])
+  const kept = useLiveQuery(() => db.saves.filter((s) => s.idea === id).toArray(), [id])
   const [tab, setTab] = useState<Tab>('mood')
   const [toast, show] = useToast()
   if (idea === undefined) return <div className="page" />
   if (idea === null) return <div className="page"><p className="empty">That board isn't here any more. <a href="#/ideas">All ideas</a></p></div>
   const refs = (items ?? []).filter((i) => i.kind === 'REF')
+  const saves = savesOn(id, kept ?? [], items ?? [])
   const shots = (items ?? []).filter((i) => i.kind === 'SHOT')
   const got = shots.filter((s) => s.done).length
   const setStatus = (s: Idea['status']) => { vibrate(15); db.ideas.update(id, { status: s, doneAt: s === 'done' ? Date.now() : undefined, ...(s === 'done' ? { spotlight: false } : {}) }) }
   const spot = () => { vibrate(20); db.ideas.update(id, { spotlight: !idea.spotlight }); show(idea.spotlight ? 'Off Today' : 'Spotlit on Today') }
-  const tabs = [['mood', `Moodboard ${refs.length}`], ['shots', `Shots ${got}/${shots.length}`], ['prep', idea.status === 'edit' ? 'Edit prep' : 'Shoot prep'], ['brief', 'Brief']] as const
+  const tabs = [['mood', `Moodboard ${refs.length + saves.length}`], ['shots', `Shots ${got}/${shots.length}`], ['prep', idea.status === 'edit' ? 'Edit prep' : 'Shoot prep'], ['brief', 'Brief']] as const
   return (
     <>
       <PageHero art="notebook" back={{ href: '#/ideas', label: 'All ideas' }} title={idea.title}
@@ -184,7 +189,7 @@ function Board({ id }: { id: number }) {
             return <button key={s} className={i === at ? 'on' : i < at ? 'past' : ''} aria-pressed={i === at} onClick={() => setStatus(s)}>{l}</button>
           })}
         </div>
-        {tab === 'mood' && <Moodboard id={id} refs={refs} />}
+        {tab === 'mood' && <Moodboard id={id} refs={refs} saves={saves} />}
         {tab === 'shots' && <ShotList idea={idea} shots={shots} refs={refs} />}
         {tab === 'prep' && <Prep idea={idea} refs={refs} shots={shots} />}
         {tab === 'brief' && <Brief idea={idea} />}
@@ -194,7 +199,7 @@ function Board({ id }: { id: number }) {
   )
 }
 
-function Moodboard({ id, refs }: { id: number; refs: IdeaItem[] }) {
+function Moodboard({ id, refs, saves }: { id: number; refs: IdeaItem[]; saves: Save[] }) {
   const [text, setText] = useState('')
   const [err, setErr] = useState('')
   const add = async (e?: React.FormEvent) => {
@@ -222,7 +227,7 @@ function Moodboard({ id, refs }: { id: number; refs: IdeaItem[] }) {
         </div>
         {err && <div style={{ color: 'var(--orange)', fontSize: 14 }}>{err}</div>}
       </form>
-      {refs.length ? <div className="mood">{refs.map((r) => <RefCard key={r.id} r={r} />)}</div>
+      {refs.length + saves.length ? <div className="mood">{refs.map((r) => <RefCard key={r.id} r={r} />)}{saves.map((s) => <KeptCard key={`s${s.id}`} s={s} />)}</div>
         : <p className="empty">Your moodboard is empty. On Instagram or Pinterest tap Share, then Copy link, and paste it here. Each link becomes a card you can play right here.</p>}
     </div>
   )
@@ -251,6 +256,24 @@ function RefCard({ r }: { r: IdeaItem }) {
           placeholder={`${e.label} · add a note`} style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, fontSize: 14, color: 'var(--bone)', outline: 'none' }} />
         <a href={e.url} target="_blank" rel="noopener noreferrer" className="iconbtn" aria-label={`Open on ${e.label}`}><Icon name="arrow" size={16} /></a>
         <button className="iconbtn" aria-label="Remove reference" onClick={() => db.ideaItems.delete(r.id!)}><Icon name="x" size={16} /></button>
+      </div>
+    </div>
+  )
+}
+
+/** A save from the library that fits this board. Taking it off the board leaves it in the library. */
+function KeptCard({ s }: { s: Save }) {
+  const e = parseEmbed(s.url), still = s.thumb ?? s.poster
+  const off = async () => {
+    await db.saves.update(s.id!, { idea: undefined, mine: [...new Set([...(s.mine ?? []), 'idea' as const])] })
+    note('Off this board. It’s still in your library.', () => db.saves.update(s.id!, { idea: s.idea, mine: s.mine }))
+  }
+  return (
+    <div className="embed cut">
+      {e ? <EmbedBody e={e} online={navigator.onLine} /> : still && <img src={still} alt="" style={{ width: '100%', maxHeight: 320, objectFit: 'cover', display: 'block' }} />}
+      <div className="cap">
+        <span className="stack" style={{ flex: 1, minWidth: 0, gap: 2 }}><span style={{ fontSize: 15, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{s.title || s.note || 'Saved video'}</span><a href="#/studio/skills" className="small">From your skill library</a></span>
+        <button className="iconbtn" aria-label={`Take ${s.title || 'this'} off the board`} onClick={off}><Icon name="x" size={16} /></button>
       </div>
     </div>
   )

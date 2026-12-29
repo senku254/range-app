@@ -12,6 +12,7 @@ import { useMedia, useNow } from '../ui/hooks'
 import { CourtRow, ItemRow, LineHead, MoneyLine, MonthGoal, OneThing, WeekTargetsView } from '../ui/day'
 import { toast } from '../ui/toast'
 import { openMoneyLog } from './MoneyLog'
+import { DrillOffer } from './Routine'
 import { logSalary } from './Payday'
 
 /** Rows shown before "Show all". Ticked things sit at the bottom, so what's folded away is mostly done. */
@@ -45,6 +46,7 @@ export default function Today() {
           <OneThing />
           {!wide && <Spotlights />}
           <TodayList today={today} now={now} add={wide} />
+          <DrillOffer today={today} />
           {!wide && <Money today={today} />}
         </div>
         {wide && (

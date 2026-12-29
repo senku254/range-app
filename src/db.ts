@@ -27,7 +27,12 @@ export interface Preset { id?: number; title: string; kind: 'CST' | 'PROMPT' | '
 export interface KV { key: string; value: unknown }
 // Body
 export type TrainKind = 'GYM' | 'RUN' | 'SKILLS' | 'MOBILITY' | 'GAME' | 'OTHER'
-export interface Training { id?: number; date: string; kind: TrainKind; minutes: number; effort: number; note: string; createdAt: number }
+/** `of` = the routine session it was, as `${routineId}|${session}`. */
+export interface Training { id?: number; date: string; kind: TrainKind; minutes: number; effort: number; note: string; createdAt: number; of?: string }
+/** One session of a routine: saved drills in order. `day` = the weekday you gave it, 0 for Monday. A drill keeps its title in case the save goes. */
+export interface RoutineSession { name: string; day?: number; drills: { save: number; title: string; minutes: number }[] }
+/** Training sessions built from your saves. The one without `endedAt` is the one you follow; the others stay under Earlier routines. */
+export interface Routine { id?: number; title: string; sessions: RoutineSession[]; createdAt: number; endedAt?: number }
 export interface Habit { id?: number; name: string; order: number; createdAt: number }
 /** One row per habit done on a day. key = `${habitId}|${date}` */
 export interface HabitDay { key: string; habitId: number; date: string }
@@ -56,13 +61,20 @@ export interface IdeaItem { id?: number; ideaId: number; kind: IdeaItemKind; url
  * uploaded file). `media` is the uploaded file itself and `poster` a still from it: both stay on
  * this device, out of sync and backups. `autoSkills` are the tags the last transcript added, so a
  * new one can replace them without touching the ones you picked.
+ *
+ * RANGE fills in the title, skills, steps and board by itself. `mine` lists the ones you've changed, which it then
+ * leaves alone. `caption` = the platform's own title, `idea` = the board it fits, `readAt` = when the steps came in,
+ * `todo` = how many more times to try reading it, while that's still waiting.
  */
-export interface Save { id?: number; url: string; title: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; autoSkills?: string[]; tried: number[]; transcript?: string; lesson?: string; media?: Blob; mediaName?: string; poster?: string; createdAt: number }
+export type SaveField = 'title' | 'skills' | 'lesson' | 'idea'
+export interface Save { id?: number; url: string; title: string; caption?: string; author?: string; thumb?: string; note: string; tip?: string; skills: string[]; autoSkills?: string[]; mine?: SaveField[]; idea?: number; readAt?: number; todo?: number; tried: number[]; transcript?: string; lesson?: string; media?: Blob; mediaName?: string; poster?: string; createdAt: number }
 
 /** A change the assistant suggested. Nothing happens until you approve it. */
 export type Suggestion = { title: string; state: 'open' | 'done' | 'no' } & (
   | { kind: 'tasks'; tasks: { title: string; date: string }[]; job?: number }
   | { kind: 'idea_draft'; idea: number; brief: string; shots: { size: ShotSize; text: string }[]; saves: number[] }
+  // `ids` = the saves it's built from.
+  | { kind: 'routine'; ids: number[]; sessions: RoutineSession[] }
   | { kind: 'wishlist_order'; ids: number[] }
   | { kind: 'goal_order'; ids: string[] })
 /** Something the assistant asks before it drafts, with answers to tap. `a` = what you answered. */
@@ -115,6 +127,7 @@ class RangeDB extends Dexie {
   ideaItems!: Table<IdeaItem, number>
   saves!: Table<Save, number>
   chats!: Table<Chat, number>
+  routines!: Table<Routine, number>
   constructor() {
     super('range')
     this.version(1).stores({
@@ -158,6 +171,10 @@ class RangeDB extends Dexie {
     // v6: conversations with the assistant
     this.version(6).stores({
       chats: '++id, updatedAt',
+    })
+    // v7: training routines built from saved drills
+    this.version(7).stores({
+      routines: '++id, createdAt',
     })
   }
 }

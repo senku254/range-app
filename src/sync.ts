@@ -85,9 +85,13 @@ async function session(): Promise<Session | null> {
 /** The signed-in Supabase client, or null while sync is off or signed out. Used by reminders. */
 export async function cloud() { return client && readConfig()?.linked && await session() ? client : null }
 
+/** Settles once the Supabase client is there, so something shared to RANGE as it opens doesn't look signed out. */
+let ready: Promise<unknown> = Promise.resolve()
+
 /** What RANGE's own server needs to know it's you: your session, checked against your Supabase project. Null when signed out. */
 export async function identity() {
   const cfg = readConfig()
+  if (cfg?.linked) await ready.catch(() => {})
   const s = cfg?.linked ? await session() : null
   return cfg && s ? { token: s.access_token, key: cfg.key.trim(), owner: `${cfg.url.trim().replace(/\/$/, '')}#${s.user.id}` } : null
 }
@@ -276,7 +280,8 @@ export async function initSync() {
   installHooks()
   const cfg = readConfig()
   if (!cfg) return setStatus({ state: 'off' })
-  await makeClient(cfg)
+  ready = makeClient(cfg)
+  await ready
   setStatus({ lastSync: cfg.lastSync })
   syncNow()
   addEventListener('online', () => syncNow())

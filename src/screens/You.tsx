@@ -8,6 +8,7 @@ import { Check, Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs, Section, useToast } from '../ui/layout'
 import { WeekTargetsView } from '../ui/day'
+import { RoutineSection } from './Routine'
 import { SuggestList, useSuggest } from './Skills'
 
 const KINDS: [TrainKind, string][] = [['GYM', 'Gym'], ['RUN', 'Run'], ['SKILLS', 'Ball skills'], ['GAME', 'Pickup game'], ['MOBILITY', 'Mobility'], ['OTHER', 'Other']]
@@ -36,6 +37,7 @@ export default function You({ sub }: { sub?: string }) {
         <div className="grid-12">
           {tab === 'training' && <>
             <div className="c7 stack" style={{ gap: 'var(--s6)' }}>
+              <RoutineSection />
               <WeekTargetsView edit />
               <WeekCard />
             </div>

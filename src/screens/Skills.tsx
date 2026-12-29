@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Save } from '../db'
+import { db, type Save, type SaveField } from '../db'
 import { vibrate } from '../lib'
 import { findLinks, LABEL, parseEmbed } from '../embed'
-import { learn, markTried, practiseToday, saveFile, saveLink, SKILL_LABEL, SKILLS, suggest, type Context, type Suggestion } from '../skills'
-import { MAX_AUDIO_SEC, MAX_FILE_MB, startRecording, type Recording } from '../listen'
+import { markTried, practiseToday, saveFile, saveLink, SKILL_LABEL, SKILLS, suggest, type Context, type Suggestion } from '../skills'
+import { canShareTabAudio, MAX_AUDIO_SEC, MAX_FILE_MB, startRecording, type Recording } from '../listen'
+import { readSave, readsVersion, readState, subscribeReads } from '../read'
+import { stepsOf } from '../routine'
 import { Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { Section } from '../ui/layout'
+import { toast } from '../ui/toast'
 
 const TILE: Record<string, string> = { instagram: 'ig', pinterest: 'pin', youtube: 'yt', tiktok: 'tt' }
 
@@ -26,13 +29,13 @@ export function SkillLibrary() {
       <div className="chips">
         <button className={`chip${filter === 'all' ? ' on' : ''}`} onClick={() => setFilter('all')}>All {saves?.length ?? 0}</button>
         {counts.map(([s, n]) => <button key={s.id} className={`chip${filter === s.id ? ' on' : ''}`} onClick={() => setFilter(s.id)}>{s.label} {n}</button>)}
-        {(saves ?? []).some((s) => !s.skills.length) && <button className={`chip${filter === 'untagged' ? ' on' : ''}`} onClick={() => setFilter('untagged')}>NO SKILL YET</button>}
+        {(saves ?? []).some((s) => !s.skills.length) && <button className={`chip${filter === 'untagged' ? ' on' : ''}`} onClick={() => setFilter('untagged')}>No skill yet</button>}
       </div>
       {list.length ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,300px),1fr))', gap: 'var(--gap)' }}>
           {list.map((s) => <SaveCard key={s.id} s={s} />)}
         </div>
-      ) : <p className="empty">Nothing saved yet. When a reel teaches you something (a Resolve trick, a lighting setup, a crossover drill, a Photoshop move), copy its link and paste it above, or share it straight to RANGE from Instagram or TikTok on your phone.</p>}
+      ) : <p className="empty">Nothing saved yet. When a reel teaches you something (a Resolve trick, a lighting setup, a crossover drill, a Photoshop move), copy its link and paste it above, or share it straight to RANGE on your phone.</p>}
     </div>
   )
 }
@@ -48,7 +51,7 @@ function AddSave() {
     const note = links.reduce((t, l) => t.replace(l, ''), text).trim()
     for (const l of links) await saveLink(l, note, skills.length ? skills : undefined)
     vibrate([20, 30, 20]); setText(''); setSkills([])
-    setMsg(`Saved ${links.length > 1 ? `${links.length} links` : 'it'}. RANGE reads the title and tags the skill in a moment.`)
+    setMsg(`Saved. RANGE is reading ${links.length > 1 ? `the ${links.length} links` : 'it'} and fills in the ${links.length > 1 ? 'cards' : 'card'} below.`)
   }
   return (
     <form onSubmit={add} className="card stack" style={{ gap: 12 }}>
@@ -56,7 +59,7 @@ function AddSave() {
         <textarea className="input" rows={3} style={{ resize: 'vertical', lineHeight: 1.45 }} value={text} onChange={(e) => setText(e.target.value)}
           placeholder={'https://www.instagram.com/reel/…\nSkin tones in Resolve with the HSL qualifier'} />
       </label>
-      <div className="field"><span className="label">Skill · optional, RANGE guesses if you skip it</span>
+      <div className="field"><span className="label">Skill, if you want to pick it yourself</span>
         <div className="chips">{SKILLS.map((s) => <button type="button" key={s.id} className={`chip${skills.includes(s.id) ? ' on' : ''}`} onClick={() => setSkills(skills.includes(s.id) ? skills.filter((x) => x !== s.id) : [...skills, s.id])}>{s.label}</button>)}</div>
       </div>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -70,14 +73,13 @@ function AddSave() {
             const note = text.replace(/https?:\/\/\S+/g, '').trim()
             let id: number
             try { id = await saveFile(f, note, skills.length ? skills : undefined) } catch { setMsg("There isn't room on this device for that file. Free some space or upload a shorter clip."); return }
-            setText(''); setSkills([]); setMsg('Uploaded. Reading the sound and the picture for a transcript and the lesson…')
-            const r = await learn(id, { file: f })
-            setMsg(r.error ?? `Done. The transcript and the lesson are on the card below.${r.note ? ` ${r.note}` : ''}`)
+            setText(''); setSkills([]); setMsg('Uploaded. RANGE is reading the sound and the picture, and fills in the card below.')
+            void readSave(id, { file: f })
           }} />
         </label>
       </div>
       {msg && <div className="small" style={{ color: 'var(--ochre)' }}>{msg}</div>}
-      <p className="small" style={{ margin: 0 }}>For the full picture, tap <b>Listen while it plays</b> on a saved card, or upload the video file: RANGE writes a transcript and the steps it teaches. Uploaded files stay on this device.</p>
+      <p className="small" style={{ margin: 0 }}>RANGE reads YouTube videos and web pages from the link. It can’t open Instagram or TikTok: on the phone, screen-record the post and share the recording to RANGE. On the laptop, tap <b>Listen while it plays</b> on its card. Uploaded files stay on this device.</p>
     </form>
   )
 }
@@ -85,64 +87,117 @@ function AddSave() {
 function SaveCard({ s }: { s: Save }) {
   const e = parseEmbed(s.url)
   const [play, setPlay] = useState(false)
-  const [note, setNote] = useState(s.note)
   const [edit, setEdit] = useState(false)
   const [showText, setShowText] = useState(false)
-  useEffect(() => setNote(s.note), [s.note])
+  const player = useRef<HTMLDivElement>(null)
+  const board = useLiveQuery(async () => s.idea === undefined ? undefined : await db.ideas.get(s.idea), [s.idea])
   const tried = s.tried.length
   const media = useObjectUrl(s.media)
-  const l = useLearn(s)
+  const l = useLearn(s, () => player.current)
+  const closed = e?.platform === 'instagram' ? 'Instagram' : e?.platform === 'tiktok' ? 'TikTok' : ''
+  const steps = stepsOf(s)
+  // Read from its link: no need to listen to it or upload it as well.
+  const opened = !!s.lesson && !s.media && (e?.platform === 'youtube' || e?.platform === 'link')
+  const remove = async () => { l.cancel(); await db.saves.delete(s.id!); toast('Removed from the library', () => db.saves.put(s)) }
   return (
     <Tilt className="card cut" max={2} style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {l.listening && (
         <div className="row" style={{ gap: 10, padding: '10px var(--card-pad)', background: 'rgba(232,80,60,.14)', borderBottom: '1px solid rgba(232,80,60,.4)', position: 'sticky', top: 0, zIndex: 2 }}>
           <span className="rec" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', display: 'block', flexShrink: 0 }} />
-          <span style={{ flex: 1, fontSize: 14, lineHeight: 1.35 }}>Listening {l.source === 'tab' ? 'to this tab' : 'through the mic'} · {l.clock}. {l.source === 'tab' ? 'Play the video.' : 'Play the video out loud.'}</span>
+          <span style={{ flex: 1, fontSize: 14, lineHeight: 1.35 }}>{l.source === 'tab' ? 'Listening and watching' : l.watching ? 'Watching, and listening through the mic' : 'Listening through the mic'}, {l.clock}. {l.source === 'tab' ? 'Play the video.' : 'Play the video out loud.'}</span>
           <button className="btn sm" style={{ borderColor: 'var(--red)', color: 'var(--bone)' }} onClick={l.stop}><Icon name="stop" size={14} />Stop</button>
         </div>
       )}
-      {media && (play || !e)
-        ? <video src={media} controls playsInline poster={s.poster ?? s.thumb} style={{ width: '100%', maxHeight: 520, display: 'block', background: '#000' }} />
-        : (play || l.listening) && e?.src && navigator.onLine
-        ? <iframe src={e.src} title={e.label} height={e.height} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen style={{ width: '100%', border: 0, display: 'block', background: '#101012' }} />
-        : <button onClick={() => e?.src || media ? setPlay(true) : s.url && window.open(s.url, '_blank', 'noopener')} className={`refthumb ${e ? TILE[e.platform] ?? '' : ''}`} style={{ width: '100%', height: 150, border: 0, cursor: 'pointer' }} aria-label={e?.src || media ? 'Play here' : 'Open'}>
-            {(s.thumb || s.poster) && <img src={s.thumb || s.poster} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
-            <b style={{ fontSize: 12 }}>{e ? LABEL[e.platform] : 'VIDEO'}{s.author ? ` · ${s.author}` : ''} · {e?.src || media ? 'play here' : 'open'}</b>
-          </button>}
-      <div style={{ padding: 'var(--card-pad)', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-        <div className="chips" style={{ gap: 6 }}>{s.skills.map((k) => <span key={k} className="sizechip">{SKILL_LABEL[k] ?? k}</span>)}{!s.skills.length && <button className="sizechip" style={{ background: 'transparent', cursor: 'pointer' }} onClick={() => setEdit(true)}>PICK A SKILL</button>}{s.transcript !== undefined && <span className="sizechip" style={{ borderColor: 'var(--ochre)', color: 'var(--ochre)' }}>TRANSCRIBED</span>}</div>
-        <div style={{ fontSize: 16, lineHeight: 1.35, fontWeight: 600, color: 'var(--sand2)' }}>{s.title || s.note || e?.label}</div>
-        {s.tip && <div className="row" style={{ gap: 8, alignItems: 'flex-start' }}><Icon name="spark" size={14} color="var(--ochre)" /><span className="small" style={{ color: 'var(--ochre)' }}>{s.tip}</span></div>}
-        {s.lesson && <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.5, color: 'var(--muted)', borderLeft: '2px solid var(--ochre)', paddingLeft: 12 }}>{s.lesson}</div>}
-        {!!s.transcript && (showText
-          ? <div style={{ whiteSpace: 'pre-wrap', fontSize: 13.5, lineHeight: 1.5, color: 'var(--dim)', maxHeight: 260, overflow: 'auto', background: 'rgba(0,0,0,.25)', padding: 12 }}>{s.transcript}</div>
-          : <button className="textbtn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setShowText(true)}>Show transcript</button>)}
-        {edit ? (
-          <div className="stack" style={{ gap: 8 }}>
-            <input className="input" autoFocus value={note} onChange={(ev) => setNote(ev.target.value)} aria-label="Your note" placeholder="Why you saved it" />
-            <div className="chips" style={{ gap: 6 }}>{SKILLS.map((k) => <button type="button" key={k.id} className={`chip${s.skills.includes(k.id) ? ' on' : ''}`} onClick={() => db.saves.update(s.id!, { skills: s.skills.includes(k.id) ? s.skills.filter((x) => x !== k.id) : [...s.skills, k.id], autoSkills: s.autoSkills?.filter((x) => x !== k.id) })}>{k.label.toUpperCase()}</button>)}</div>
-            <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setEdit(false); if (note !== s.note) db.saves.update(s.id!, { note: note.trim() }) }}>Done</button>
-          </div>
-        ) : <button className="textbtn quiet" style={{ alignSelf: 'flex-start', textAlign: 'left' }} onClick={() => setEdit(true)}>{s.note && s.title ? `Note: ${s.note}` : s.note ? 'Edit note or skills' : 'Add a note on why you saved it'}</button>}
-        {!l.listening && (
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            {e?.src && <button className="btn sm" onClick={() => { setPlay(true); l.listen() }} disabled={l.busy}><Icon name="mic" size={15} />{s.transcript !== undefined ? 'Listen again' : 'Listen while it plays'}</button>}
-            <label className="btn sm" style={{ cursor: l.busy ? 'default' : 'pointer', opacity: l.busy ? .55 : 1 }}>
-              <Icon name="plus" size={15} />{s.media ? 'Replace the file' : 'Upload the video'}
-              <input type="file" accept="video/*,audio/*" hidden disabled={l.busy} onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) l.upload(f) }} />
-            </label>
-            {s.media && !l.busy && <button className="btn sm" onClick={() => l.transcribe({ file: s.media })}>{s.transcript !== undefined ? 'Read it again' : 'Transcribe'}</button>}
-          </div>
-        )}
-        {l.status && <div className="small" style={{ color: l.error ? 'var(--orange)' : 'var(--ochre)' }}>{l.status}</div>}
-        <div className="row" style={{ gap: 8, marginTop: 'auto', paddingTop: 8 }}>
-          <button className="btn sm ochre" onClick={() => { vibrate([20, 30, 20]); markTried(s.id!) }}><Icon name="check" size={15} />{tried ? `Tried ×${tried}` : 'I tried it'}</button>
-          {s.url && <a className="btn sm" href={s.url} target="_blank" rel="noopener noreferrer">Open<Icon name="arrow" size={14} /></a>}
-          {s.media && <button className="textbtn quiet" title={`${(s.media.size / 1048576).toFixed(0)} MB on this device`} onClick={() => db.saves.update(s.id!, { media: undefined, mediaName: undefined })}>Free {(s.media.size / 1048576).toFixed(s.media.size < 10485760 ? 1 : 0)} MB</button>}
-          <button className="iconbtn" style={{ marginLeft: 'auto' }} aria-label="Remove from library" onClick={() => { l.cancel(); db.saves.delete(s.id!) }}><Icon name="x" size={16} /></button>
-        </div>
+      <div ref={player}>
+        {media && (play || !e)
+          ? <video src={media} controls playsInline poster={s.poster ?? s.thumb} style={{ width: '100%', maxHeight: 520, display: 'block', background: '#000' }} />
+          : (play || l.listening) && e?.src && navigator.onLine
+          ? <iframe src={e.src} title={e.label} height={e.height} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen style={{ width: '100%', border: 0, display: 'block', background: '#101012' }} />
+          : <button onClick={() => e?.src || media ? setPlay(true) : s.url && window.open(s.url, '_blank', 'noopener')} className={`refthumb ${e ? TILE[e.platform] ?? '' : ''}`} style={{ width: '100%', height: 150, border: 0, cursor: 'pointer' }} aria-label={e?.src || media ? 'Play here' : 'Open'}>
+              {(s.thumb || s.poster) && <img src={s.thumb || s.poster} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(ev) => { (ev.target as HTMLImageElement).style.display = 'none' }} />}
+              <b style={{ fontSize: 12 }}>{e ? LABEL[e.platform] : 'VIDEO'}{s.author ? ` · ${s.author}` : ''} · {e?.src || media ? 'play here' : 'open'}</b>
+            </button>}
       </div>
+      {edit ? <EditSave s={s} onDone={() => setEdit(false)} /> : (
+        <div style={{ padding: 'var(--card-pad)', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
+          {!!s.skills.length && <div className="chips" style={{ gap: 6 }}>{s.skills.map((k) => <span key={k} className="sizechip">{SKILL_LABEL[k] ?? k}</span>)}</div>}
+          <div style={{ fontSize: 16, lineHeight: 1.35, fontWeight: 600, color: 'var(--sand2)', overflowWrap: 'anywhere' }}>{s.title || s.note || e?.label || 'Saved video'}</div>
+          {s.tip && <div className="row" style={{ gap: 8, alignItems: 'flex-start' }}><Icon name="spark" size={14} color="var(--ochre)" /><span className="small" style={{ color: 'var(--ochre)' }}>{s.tip}</span></div>}
+          {steps.length ? <ol className="steps">{steps.map((t, i) => <li key={i}>{t}</li>)}</ol>
+            : s.lesson && <p style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 15, lineHeight: 1.5, color: 'var(--muted)' }}>{s.lesson}</p>}
+          {s.note && s.title && <p className="small" style={{ margin: 0 }}>Your note: {s.note}</p>}
+          {board && <a className="textbtn quiet" style={{ alignSelf: 'flex-start' }} href={`#/ideas/${board.id}`}>On the board: {board.title}</a>}
+          {!!s.transcript && (showText
+            ? <div style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.5, color: 'var(--dim)', maxHeight: 260, overflow: 'auto', background: 'rgba(0,0,0,.25)', padding: 12 }}>{s.transcript}</div>
+            : <button className="textbtn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setShowText(true)}>Show transcript</button>)}
+          {l.status ? <p role="status" className="small" style={{ margin: 0, color: l.error ? 'var(--orange)' : 'var(--ochre)' }}>{l.busy && <span className="rec" aria-hidden="true">● </span>}{l.status}</p>
+            : closed && !s.lesson && !l.listening && <p className="small" style={{ margin: 0 }}>{canShareTabAudio() ? `RANGE can’t open ${closed} from a link. Listen while it plays, and it writes the steps.` : `RANGE can’t open ${closed} from a link. Screen-record the post and share the recording to RANGE, and it writes the steps.`}</p>}
+          {!l.listening && (
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn sm" onClick={() => setEdit(true)} disabled={l.busy}>Edit</button>
+              {(e?.platform === 'youtube' && e.src || e?.platform === 'link') && !s.media && <button className="btn sm" onClick={() => readSave(s.id!)} disabled={l.busy}>{s.lesson ? 'Read again' : 'Read it'}</button>}
+              {s.media && <button className="btn sm" onClick={() => readSave(s.id!, { file: s.media })} disabled={l.busy}>{s.lesson ? 'Read again' : 'Read it'}</button>}
+              {e?.src && !opened && <button className="btn sm" onClick={() => { setPlay(true); l.listen() }} disabled={l.busy}><Icon name="mic" size={15} />{s.transcript !== undefined ? 'Listen again' : 'Listen while it plays'}</button>}
+              {!opened && <label className="btn sm" style={{ cursor: l.busy ? 'default' : 'pointer', opacity: l.busy ? .55 : 1 }}>
+                <Icon name="plus" size={15} />{s.media ? 'Replace the file' : 'Upload the video'}
+                <input type="file" accept="video/*,audio/*" hidden disabled={l.busy} onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) l.upload(f) }} />
+              </label>}
+            </div>
+          )}
+          <div className="row" style={{ gap: 8, marginTop: 'auto', paddingTop: 8 }}>
+            <button className="btn sm ochre" onClick={() => { vibrate([20, 30, 20]); markTried(s.id!) }}><Icon name="check" size={15} />{tried ? `Tried ×${tried}` : 'I tried it'}</button>
+            {s.url && <a className="btn sm" href={s.url} target="_blank" rel="noopener noreferrer">Open<Icon name="arrow" size={14} /></a>}
+            {s.media && <button className="textbtn quiet" title={`${(s.media.size / 1048576).toFixed(0)} MB on this device`} onClick={() => db.saves.update(s.id!, { media: undefined, mediaName: undefined })}>Free {(s.media.size / 1048576).toFixed(s.media.size < 10485760 ? 1 : 0)} MB</button>}
+            <button className="iconbtn" style={{ marginLeft: 'auto' }} aria-label="Remove from library" onClick={remove}><Icon name="x" size={16} /></button>
+          </div>
+        </div>
+      )}
     </Tilt>
+  )
+}
+
+/** Everything RANGE fills in, to put right. What you change stays yours: reading it again leaves that alone. Emptying a box hands it back. */
+function EditSave({ s, onDone }: { s: Save; onDone: () => void }) {
+  // What was there when you opened it, so something RANGE fills in meanwhile isn't taken for your change.
+  const [was] = useState(s)
+  const [title, setTitle] = useState(s.title)
+  const [note, setNote] = useState(s.note)
+  const [lesson, setLesson] = useState(s.lesson ?? '')
+  const [skills, setSkills] = useState(s.skills)
+  const [idea, setIdea] = useState(s.idea)
+  const boards = useLiveQuery(() => db.ideas.filter((i) => i.status !== 'done' || i.id === was.idea).toArray(), []) ?? []
+  const save = async (ev: React.FormEvent) => {
+    ev.preventDefault()
+    const now = await db.saves.get(s.id!)
+    if (!now) return onDone()
+    const mine = new Set<SaveField>(now.mine), patch: Partial<Save> = {}
+    const words = (k: 'title' | 'lesson', v: string) => { if (v.trim() !== (was[k] ?? '')) { patch[k] = v.trim() || (k === 'title' ? '' : undefined); if (v.trim()) mine.add(k); else mine.delete(k) } }
+    words('title', title); words('lesson', lesson)
+    if (skills.join() !== was.skills.join()) { patch.skills = skills; patch.autoSkills = undefined; if (skills.length) mine.add('skills'); else mine.delete('skills') }
+    if (idea !== was.idea) { patch.idea = idea; mine.add('idea') }
+    const said = note.trim() !== was.note
+    if (said) patch.note = note.trim()
+    if (patch.lesson && !stepsOf(was).length && stepsOf({ lesson: patch.lesson }).length) patch.readAt = Date.now()
+    await db.saves.update(s.id!, { ...patch, mine: mine.size ? [...mine] : undefined })
+    onDone()
+    // Your note is what there is to go on for a post RANGE can't open, so a new one is worth another look.
+    if (said && note.trim() && !lesson.trim() && !now.media) void readSave(s.id!)
+  }
+  return (
+    <form onSubmit={save} className="stack" style={{ padding: 'var(--card-pad)', gap: 14 }}>
+      <label className="field"><span className="label">Title</span><input className="input" autoFocus value={title} onChange={(ev) => setTitle(ev.target.value)} /></label>
+      <label className="field"><span className="label">Why you saved it</span><input className="input" value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="Skin tones in Resolve" /></label>
+      <label className="field"><span className="label">Steps, one per line and numbered</span><textarea className="input" rows={Math.min(10, Math.max(3, lesson.split('\n').length + 1))} style={{ resize: 'vertical', lineHeight: 1.45 }} value={lesson} onChange={(ev) => setLesson(ev.target.value)} placeholder={'1. Pound dribble low, ten each hand\n2. Cross over at the knee'} /></label>
+      <div className="field"><span className="label">Skills</span>
+        <div className="chips" style={{ gap: 6 }}>{SKILLS.map((k) => <button type="button" key={k.id} aria-pressed={skills.includes(k.id)} className={`chip${skills.includes(k.id) ? ' on' : ''}`} onClick={() => setSkills(skills.includes(k.id) ? skills.filter((x) => x !== k.id) : [...skills, k.id])}>{k.label}</button>)}</div>
+      </div>
+      {!!boards.length && <label className="field"><span className="label">Idea board</span>
+        <select className="input" value={idea ?? ''} onChange={(ev) => setIdea(ev.target.value ? Number(ev.target.value) : undefined)}>
+          <option value="">None</option>{boards.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}
+        </select>
+      </label>}
+      <div className="row" style={{ gap: 8 }}><button type="button" className="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button><button className="btn light" style={{ flex: 2 }}>Save</button></div>
+    </form>
   )
 }
 
@@ -152,11 +207,12 @@ function useObjectUrl(b?: Blob) {
   return url
 }
 
-/** Upload, listen and transcribe for one save, with a status line. */
-function useLearn(s: Save) {
-  const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState('')
-  const [error, setError] = useState(false)
+/** Upload, listen and read for one save, with a status line. `el` = the player, so stills hold the video and nothing else. */
+function useLearn(s: Save, el: () => Element | null) {
+  useSyncExternalStore(subscribeReads, readsVersion)
+  const reading = readState(s.id!)
+  const [fault, setFault] = useState('')
+  const [starting, setStarting] = useState(false)
   const [rec, setRec] = useState<Recording | null>(null)
   const [secs, setSecs] = useState(0)
   // Refs, not state, guard against double taps: they change before React re-renders.
@@ -173,49 +229,37 @@ function useLearn(s: Save) {
     const t = setInterval(() => { const n = Math.round((Date.now() - t0) / 1000); setSecs(n); if (n >= MAX_AUDIO_SEC) stop() }, 500)
     return () => clearInterval(t)
   }, [rec]) // eslint-disable-line
-  const say = (text: string, err = false) => { setError(err); setStatus(text) }
-  const run = async (from: { file?: Blob; recording?: Blob }) => {
-    working.current = true; setBusy(true)
-    say(from.file ? 'Reading the sound and the picture, then writing the transcript and the lesson…' : 'Writing the transcript and the lesson…')
-    const r = await learn(s.id!, from)
-    working.current = false; setBusy(false)
-    if (r.error) return say(r.error, true)
-    say(`Done. The transcript and the lesson now shape your suggestions and prep sheets.${r.note ? ` ${r.note}` : ''}`)
-    vibrate([20, 30, 20])
-  }
-  const transcribe = (from: { file?: Blob }) => { if (!working.current && !recRef.current) run(from) }
+  const free = () => !working.current && !recRef.current && !readState(s.id!)?.busy
   const upload = async (f: File) => {
-    if (working.current || recRef.current) return
-    if (f.size > MAX_FILE_MB * 1048576) return say(`That file is over ${MAX_FILE_MB} MB. Trim it or upload a shorter clip.`, true)
-    working.current = true
-    try { await db.saves.update(s.id!, { media: f, mediaName: f.name }) } catch {
-      working.current = false
-      return say("There isn't room on this device for that file. Free some space or upload a shorter clip.", true)
-    }
-    run({ file: f })
+    if (!free()) return
+    setFault('')
+    if (f.size > MAX_FILE_MB * 1048576) return setFault(`That file is over ${MAX_FILE_MB} MB. Trim it or upload a shorter clip.`)
+    try { await db.saves.update(s.id!, { media: f, mediaName: f.name, poster: undefined, todo: 2 }) }
+    catch { return setFault('There isn’t room on this device for that file. Free some space or upload a shorter clip.') }
+    void readSave(s.id!, { file: f })
   }
   const listen = async () => {
-    if (working.current || recRef.current) return
-    working.current = true; setBusy(true); say('')
+    if (!free()) return
+    working.current = true; setStarting(true); setFault('')
     try {
-      const r = await startRecording(true)
+      const r = await startRecording(true, el, () => void stop())
       if (!alive.current) { r.cancel(); return }
       recRef.current = r; setSecs(0); setRec(r)
-    } catch { say("Couldn't use the microphone. Allow it in the browser's site settings.", true) }
-    finally { working.current = false; setBusy(false) }
+    } catch { setFault('Couldn’t use the microphone. Allow it in the browser’s site settings.') }
+    finally { working.current = false; setStarting(false) }
   }
   const stop = async () => {
     const r = recRef.current
     if (!r) return
     recRef.current = null; setRec(null)
-    working.current = true; setBusy(true)
-    const blob = await r.stop()
-    if (blob.size < 2000) { working.current = false; setBusy(false); return say('Nothing was recorded. Play the video while RANGE listens.', true) }
-    run({ recording: blob })
+    const { sound, stills } = await r.stop()
+    const heard = sound.size >= 2000
+    if (!heard && !stills.length) return setFault('Nothing was recorded. Play the video while RANGE listens.')
+    void readSave(s.id!, { sound: heard ? sound : undefined, stills })
   }
   const cancel = () => { recRef.current?.cancel(); recRef.current = null; setRec(null) }
   const clock = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`
-  return { busy, status, error, listening: !!rec, source: rec?.source, clock, listen, stop, upload, transcribe, cancel }
+  return { busy: starting || !!reading?.busy, status: fault || reading?.text || '', error: !!fault || !!reading?.error, listening: !!rec, source: rec?.source, watching: !!rec?.watching, clock, listen, stop, upload, cancel }
 }
 
 /** A compact list of suggestions, used on Today, boards, Body and Studio. */

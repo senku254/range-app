@@ -1,11 +1,11 @@
-import { db, getKV, type Idea, type IdeaItem, type Save } from './db'
+import { db, getKV, type Idea, type IdeaItem } from './db'
 import { parseEmbed, resolveShort } from './embed'
+import { readSave, TRIES } from './read'
 
 /*
   The skill library: tutorials and references you save (reels, TikToks, pins, videos),
   tagged by skill, and matched back to what you're about to do: a shoot, an edit, a poster,
-  court. RANGE can't watch a video, so it goes by the title the platform gives (TikTok,
-  YouTube, Vimeo, Pinterest) and by your own note (always, and the only clue for Instagram).
+  court. What each one teaches is filled in by read.ts, once it's saved.
 */
 
 export const SKILLS: { id: string; label: string; re: RegExp }[] = [
@@ -37,7 +37,7 @@ export async function fetchMeta(url: string): Promise<{ title?: string; author?:
   } catch { return {} }
 }
 
-/** Saves a link to the library, then fills in what the platform and the AI can tell about it. */
+/** Saves a link to the library, then reads it in the background. `skills` = ones you picked yourself, which are then left alone. */
 export async function saveLink(url: string, note = '', skills?: string[]) {
   const e = parseEmbed(url)
   if (!e) return null
@@ -46,30 +46,10 @@ export async function saveLink(url: string, note = '', skills?: string[]) {
     if (note && !existing.note.includes(note)) await db.saves.update(existing.id!, { note: [existing.note, note].filter(Boolean).join(' · ') })
     return existing.id!
   }
-  const id = await db.saves.add({ url: e.url, title: '', note, skills: skills ?? tagSkills(note), tried: [], createdAt: Date.now() })
-  enrich(id)
+  const guess = tagSkills(note)
+  const id = await db.saves.add({ url: e.url, title: '', note, ...(skills?.length ? { skills, mine: ['skills'] } : { skills: guess, autoSkills: guess }), tried: [], todo: TRIES, createdAt: Date.now() })
+  void readSave(id)
   return id
-}
-
-/** Background: platform title, then skill tags and a one-line takeaway (AI when a key is set, keywords otherwise). */
-export async function enrich(id: number) {
-  const s = await db.saves.get(id)
-  if (!s) return
-  const meta = await fetchMeta(s.url)
-  const title = meta.title ?? s.title
-  const patch: Partial<Save> = { title, author: meta.author ?? s.author, thumb: meta.thumb ?? s.thumb, ...(meta.url ? { url: parseEmbed(meta.url)?.url ?? meta.url } : {}) }
-  const text = `${title} ${s.note}`
-  const keyed = tagSkills(text)
-  patch.skills = [...new Set([...s.skills, ...keyed])]
-  if (await getKV('geminiKey', '') && (title || s.note)) {
-    try {
-      const { classifySave } = await import('./ai')
-      const ai = await classifySave(title, s.note, s.url)
-      if (ai.skills.length) patch.skills = [...new Set([...s.skills, ...ai.skills])]
-      if (ai.tip) patch.tip = ai.tip
-    } catch { /* keywords are enough */ }
-  }
-  await db.saves.update(id, patch)
 }
 
 /* ───────────── matching ───────────── */
@@ -109,7 +89,8 @@ export async function suggest(ctx: Context, limit = 4, excludeIdea?: number): Pr
   const out: (Suggestion & { score: number })[] = []
   for (const s of saves) {
     const text = `${s.title} ${s.note} ${s.tip ?? ''} ${s.lesson ?? ''} ${(s.transcript ?? '').slice(0, 3000)}`
-    const sc = score(s.skills, text, s.tried.length)
+    // One that's on the board you're looking at counts most.
+    const sc = score(s.skills, text, s.tried.length) + (excludeIdea !== undefined && s.idea === excludeIdea ? 6 : 0)
     if (sc >= 3) out.push({ kind: 'save', id: s.id!, url: s.url, title: s.title || s.note || parseEmbed(s.url)?.label || s.mediaName || 'Saved video', note: s.note, tip: s.tip, lesson: s.lesson, skills: s.skills, why: ctx.why, tried: s.tried.length, score: sc })
   }
   for (const r of refs as IdeaItem[]) {
@@ -158,52 +139,12 @@ export async function practiseToday(limit = 2): Promise<Suggestion[]> {
   return picked
 }
 
-/* ───────────── transcripts ───────────── */
-
-/** Saves an uploaded video (or audio) file to the library and learns from it. */
-export async function saveFile(file: File, note = '', skills?: string[]) {
+/** Keeps a video (or sound) file in the library, on this device. `readSave` does the rest. */
+export async function saveFile(file: File, note = '', skills?: string[], idea?: number) {
   const title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
-  return db.saves.add({ url: '', title, note, skills: skills ?? tagSkills(`${title} ${note}`), tried: [], media: file, mediaName: file.name, createdAt: Date.now() })
-}
-
-/**
- * Transcript, lesson, tip and skills for a save: from an uploaded file (sound + stills) or from a
- * recording made while the embed played. Returns `error` when it didn't work, and `note` when it
- * worked with a catch (no sound in the file, or only the first five minutes heard).
- */
-export async function learn(id: number, from: { file?: Blob; recording?: Blob }): Promise<{ error?: string; note?: string }> {
-  const s = await db.saves.get(id)
-  if (!s) return { error: 'That save is gone.' }
-  const { learnFromMedia, aiErrorText } = await import('./ai')
-  const { extractAudio, grabFrames, MAX_DECODE_SEC, MAX_AUDIO_SEC } = await import('./listen')
-  try {
-    let audio = from.recording, frames: string[] = [], truncatedAt: number | undefined, poster: string | undefined
-    let note: string | undefined
-    if (from.file) {
-      const isVideo = from.file.type.startsWith('video')
-      const a = await extractAudio(from.file)
-      if (!a.ok && a.why === 'long') return { error: `That file runs ${Math.round((a.seconds ?? 0) / 60)} minutes. RANGE reads files up to ${MAX_DECODE_SEC / 60} minutes on the phone, so trim it to the part you want in your gallery, then upload it again.` }
-      const f = isVideo ? await grabFrames(from.file) : { frames: [] as string[], poster: undefined }
-      if (!a.ok && !f.frames.length) return { error: "Couldn't read that file. Try an MP4 or MOV straight from your phone's gallery." }
-      frames = f.frames; poster = f.poster
-      if (a.ok) {
-        audio = a.wav
-        if (a.truncated) { truncatedAt = MAX_AUDIO_SEC; note = `It's a long one, so the transcript covers the first ${MAX_AUDIO_SEC / 60} minutes.` }
-      } else note = "There was no sound RANGE could read in that file, so there's no transcript. The lesson comes from the picture only."
-    }
-    const got = await learnFromMedia({ audio, frames, title: s.title, note: s.note, truncatedAt })
-    // Tags from the last transcript give way to this one's; tags you picked stay.
-    const base = s.skills.filter((k) => !(s.autoSkills ?? []).includes(k))
-    const learned = [...new Set([...got.skills, ...tagSkills(`${got.lesson} ${got.transcript.slice(0, 3000)}`)])].filter((k) => !base.includes(k))
-    await db.saves.update(id, {
-      transcript: audio ? got.transcript : undefined, lesson: got.lesson,
-      skills: [...base, ...learned], autoSkills: learned,
-      ...(got.tip ? { tip: got.tip } : {}),
-      // A new file brings its own still (kept on this device only).
-      ...(from.file ? { poster } : {}),
-    })
-    return { note }
-  } catch (e) { return { error: aiErrorText(e) } }
+  const guess = tagSkills(`${title} ${note}`)
+  return db.saves.add({ url: '', title, note, ...(skills?.length ? { skills } : { skills: guess, autoSkills: guess }), ...(idea !== undefined && { idea }),
+    mine: [...(skills?.length ? ['skills' as const] : []), ...(idea !== undefined ? ['idea' as const] : [])], tried: [], media: file, mediaName: file.name, todo: 2, createdAt: Date.now() })
 }
 
 export const markTried = async (id: number) => {

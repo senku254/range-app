@@ -1,4 +1,4 @@
-import { db, type IdeaKind, type IdeaStatus, type ShotSize } from './db'
+import { db, type IdeaItem, type IdeaKind, type IdeaStatus, type Save, type ShotSize } from './db'
 import { findLinks, parseEmbed } from './embed'
 import { fetchMeta } from './skills'
 
@@ -47,11 +47,18 @@ export async function createIdea(o: { title: string; brief?: string; kind?: Idea
   return id
 }
 
-/** Deletes a board and its items. A capture it came from goes back to the Ideas inbox. */
-export const deleteIdea = (id: number) => db.transaction('rw', db.ideas, db.ideaItems, db.captures, async () => {
+/** Saves from the library that sit on a board, without the ones whose link is on its moodboard already. */
+export const savesOn = (id: number, saves: Save[], items: IdeaItem[]) => {
+  const has = new Set(items.flatMap((i) => i.ideaId === id && i.kind === 'REF' && i.url ? [i.url] : []))
+  return saves.filter((s) => s.idea === id && !(s.url && has.has(s.url)))
+}
+
+/** Deletes a board and its items. A capture it came from goes back to the Ideas inbox, and saves on it stay in the library. */
+export const deleteIdea = (id: number) => db.transaction('rw', db.ideas, db.ideaItems, db.captures, db.saves, async () => {
   const idea = await db.ideas.get(id)
   if (idea?.captureId) await db.captures.update(idea.captureId, { filed: false, filedTo: undefined })
   await db.ideaItems.where('ideaId').equals(id).delete()
+  for (const s of await db.saves.filter((x) => x.idea === id).toArray()) await db.saves.update(s.id!, { idea: undefined })
   await db.ideas.delete(id)
 })
 

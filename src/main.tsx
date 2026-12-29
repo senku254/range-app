@@ -10,6 +10,7 @@ import '@fontsource/jetbrains-mono/700.css'
 import './index.css'
 import App from './App'
 import { db, ensureSeed, getKV, repairPots } from './db'
+import { resumeReads } from './read'
 import { keepReminders } from './reminders'
 import { initSync, syncNow } from './sync'
 import { upgradeMoney } from './upgrade'
@@ -28,6 +29,9 @@ const start = () => {
   )
   // Once sync is up, make sure this device's reminder address still works.
   void Promise.resolve(sync).then(keepReminders).catch(() => {})
+  // Then finish reading any saves that were waiting, a few seconds in so the other device's changes arrive first.
+  setTimeout(() => void resumeReads(), 5000)
+  addEventListener('online', () => setTimeout(() => void resumeReads(), 2000))
 }
 // Never a black screen while the database opens: if an older RANGE window is holding it, or it's slow, say so.
 // When it does open, the app replaces the note.

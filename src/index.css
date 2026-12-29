@@ -272,6 +272,9 @@ a.card:hover,button.card:hover{background:linear-gradient(180deg,#1C1C20,#161619
 .refthumb.ig{background:linear-gradient(160deg,#3B1F45,#7A2E4D 55%,#C2643A)}
 .refthumb.pin{background:linear-gradient(160deg,#5A0F1B,#B3122A)}
 .refthumb.yt{background:linear-gradient(160deg,#2A0D0D,#7A1414)}
+.steps{margin:0;padding:0;list-style:none;counter-reset:step;font-size:15px;line-height:1.45;color:var(--muted)}
+.steps li{counter-increment:step;display:flex;gap:10px;padding:6px 0;overflow-wrap:anywhere}
+.steps li::before{content:counter(step);color:var(--dim);font-variant-numeric:tabular-nums;min-width:14px}
 .refthumb.tt{background:linear-gradient(160deg,#0F2A2C,#2B1030)}
 .mood{columns:3 280px;column-gap:14px}
 .mood>*{break-inside:avoid;margin-bottom:14px}

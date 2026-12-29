@@ -8,6 +8,7 @@ import { Icon, Wordmark } from './ui/bits'
 import Boundary from './ui/Boundary'
 import { FocusWatcher } from './ui/day'
 import { useMedia, useNow, useReturns } from './ui/hooks'
+import { dropShared, readShare, sharedFiles, type Shared } from './shared'
 import { Toaster } from './ui/toast'
 import Assistant, { AssistantButton } from './screens/Assistant'
 import CaptureSheet, { type SortInit } from './screens/CaptureSheet'
@@ -22,7 +23,7 @@ import Palette from './screens/Palette'
 import PaydayPlan from './screens/PaydayPlan'
 import Review from './screens/Review'
 import Settings from './screens/Settings'
-import ShareSheet, { readShare } from './screens/ShareSheet'
+import ShareSheet from './screens/ShareSheet'
 import Studio from './screens/Studio'
 import Tasks from './screens/Tasks'
 import Today from './screens/Today'
@@ -69,8 +70,9 @@ export default function App() {
   const [sort, setSort] = useState<SortInit | null>(null)
   const [palette, setPalette] = useState(false)
   // What another app shared at start-up. An M-Pesa text goes straight to the money sheet; links go to the share sheet.
-  const [boot] = useState<string | null>(readShare)
-  const [shared, setShared] = useState<string | null>(boot && !isMpesa(boot) ? boot : null)
+  const [share] = useState(readShare)
+  const boot = share && 'text' in share ? share.text : null
+  const [shared, setShared] = useState<Shared | null>(boot !== null && !isMpesa(boot) ? { text: boot, files: [] } : null)
   const [menu, setMenu] = useState(false)
   const [moneyLog, setMoneyLog] = useState<LogInit | null>(boot && isMpesa(boot) ? { mode: 'mpesa', text: boot } : null)
   // The assistant: closed, or open with a question handed to it.
@@ -90,6 +92,9 @@ export default function App() {
     void dropOldChats()
     return () => { removeEventListener('range:money-log', f); removeEventListener('range:sort', g); removeEventListener('range:ask', h) }
   }, [])
+
+  // A shared video is waiting in the share box. One you closed RANGE on before saving opens again.
+  useEffect(() => { if (boot === null) sharedFiles(share && 'key' in share ? share.key : undefined).then((s) => s && setShared(s)).catch(() => {}) }, [share, boot])
 
   useEffect(() => {
     const f = () => { const n = readHash(); setNav(n); setMenu(false); if (n.capture) setCapture(true); if (n.ask) setAsk({ q: '', n: 0 }); else if (n.route === 'wake') setAsk(null) }
@@ -137,7 +142,7 @@ export default function App() {
   const overlays = <>
     {capture && <CaptureSheet onClose={closeCapture} />}
     {sort && <CaptureSheet sort={sort} onClose={() => setSort(null)} />}
-    {shared !== null && <ShareSheet text={shared} onClose={() => setShared(null)} />}
+    {shared && <ShareSheet shared={shared} onClose={() => { void dropShared(shared.key); setShared(null) }} />}
     {moneyLog && <MoneyLog init={moneyLog} onClose={() => setMoneyLog(null)} />}
     {palette && <Palette onClose={() => setPalette(false)} onCapture={() => { setPalette(false); setCapture(true) }} />}
     {/* The wake screen has one job, and its buttons sit where this would. */}
