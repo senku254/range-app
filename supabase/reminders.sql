@@ -6,6 +6,9 @@
 --   08:00  plan the day, unless you already planned or skipped it
 --   10:00  a bill due tomorrow
 --   20:00  close the day, unless you already closed or skipped it
+--   09:00 to 20:00  the week's money: once when 80% is gone with days still to come, once when all of it is
+-- The first and third say something from your own records. RANGE writes those lines a week ahead whenever it syncs,
+-- so they know what you've logged and synced, and nothing else. Without a line, the plain reminder goes out.
 -- Each one goes out once a day at most. If a send fails, it's tried again on the next checks, four times in all.
 
 create extension if not exists pg_cron;
@@ -28,6 +31,8 @@ create table if not exists public.range_push (
   updated_at    timestamptz not null default now()
 );
 alter table public.range_push drop column if exists relay;
+-- Which setup this is, so RANGE can say when a newer one is waiting.
+alter table public.range_push add column if not exists setup int not null default 2;
 alter table public.range_push enable row level security;
 drop policy if exists "Own devices only" on public.range_push;
 create policy "Own devices only" on public.range_push
@@ -106,6 +111,38 @@ returns boolean language sql stable security definer set search_path = '' as $$
       and r.data -> 'value' ->> 'date' = to_char(p_day, 'YYYY-MM-DD'))
 $$;
 
+-- Has this device been sent this kind today, or been tried?
+create or replace function range_private.went(p_device text, p_kind text, p_day date)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from range_private.sent s where s.device = p_device and s.kind = p_kind and s.day = p_day)
+$$;
+
+-- What RANGE wrote for this day, if it did.
+create or replace function range_private.day_line(p_user uuid, p_day date)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select r.data -> 'value' -> 'days' -> to_char(p_day, 'YYYY-MM-DD') from public.range_records r
+  where r.user_id = p_user and r.tbl = 'kv' and r.id = 'reminderLines' and not r.deleted
+$$;
+
+-- The money alert goes out once per week and level, and never two in a day. Trying again after a failed send is up to remind().
+create or replace function range_private.money_sent(p_device text, p_kind text, p_day date)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from range_private.sent s
+    where s.device = p_device and s.kind like 'money-%' and ((s.kind = p_kind and s.day < p_day) or (s.kind <> p_kind and s.day = p_day)))
+$$;
+
+-- When the morning line already gives the warning, the alert counts as sent with it. If that send fails, the alert still goes.
+-- `p_first` = that line just went out for the first time, so it had what RANGE says now in it.
+create or replace function range_private.money_said(p_device text, p_kind text, p_day date, p_first boolean)
+returns void language sql security definer set search_path = '' as $$
+  insert into range_private.sent (device, kind, day, request)
+  select s.device, p_kind, s.day, s.request from range_private.sent s
+  where s.device = p_device and s.kind = 'plan' and s.day = p_day
+    and (p_first or exists (select 1 from range_private.sent m where m.device = p_device and m.kind = p_kind and m.day = p_day))
+  on conflict (device, kind, day) do update set request = excluded.request
+$$;
+
 create or replace function range_private.send_due(p_now timestamptz default now())
 returns void language plpgsql security definer set search_path = '' as $$
 declare
@@ -113,12 +150,17 @@ declare
   b record;
   day date;
   hour int;
+  wrote jsonb;
+  alert jsonb;
+  first boolean;
 begin
   for d in select * from public.range_push loop
     -- One device's trouble (a bad time zone, say) never holds up the others.
     begin
       day := (p_now at time zone d.tz)::date;
       hour := extract(hour from p_now at time zone d.tz);
+      wrote := range_private.day_line(d.user_id, day);
+      alert := wrote -> 'money';
 
       if d.test_at is not null then
         update public.range_push set test_at = null where id = d.id;
@@ -126,11 +168,19 @@ begin
       end if;
 
       if hour = 8 and not range_private.marked(d.user_id, 'dayPlan', day) then
-        perform range_private.remind(d, 'plan', day, 'Plan your day', 'One minute: what''s left over, and your one thing.', '/#/plan', 'range-plan');
+        first := not range_private.went(d.id, 'plan', day);
+        perform range_private.remind(d, 'plan', day, 'Plan your day', coalesce(nullif(left(wrote ->> 'am', 300), ''), 'One minute: what''s left over, and your one thing.'), '/#/plan', 'range-plan');
+        if alert ->> 'kind' ~ '^money-' and not range_private.money_sent(d.id, alert ->> 'kind', day) then
+          perform range_private.money_said(d.id, alert ->> 'kind', day, first);
+        end if;
       end if;
 
       if hour = 20 and not range_private.marked(d.user_id, 'dayClose', day) then
-        perform range_private.remind(d, 'close', day, 'Close the day', 'One minute: any spends you missed, and tomorrow''s one thing.', '/#/close', 'range-close');
+        perform range_private.remind(d, 'close', day, 'Close the day', coalesce(nullif(left(wrote ->> 'pm', 300), ''), 'One minute: any spends you missed, and tomorrow''s one thing.'), '/#/close', 'range-close');
+      end if;
+
+      if hour between 9 and 19 and alert ->> 'kind' ~ '^money-' and not range_private.money_sent(d.id, alert ->> 'kind', day) then
+        perform range_private.remind(d, alert ->> 'kind', day, coalesce(left(alert ->> 'title', 120), 'This week''s money'), left(alert ->> 'body', 300), '/#/money', 'range-money');
       end if;
 
       if hour = 10 then
@@ -156,3 +206,6 @@ end $$;
 revoke all on all functions in schema range_private from public;
 
 select cron.schedule('range-reminders', '*/5 * * * *', 'select range_private.send_due()');
+
+-- So RANGE sees the new column straight away.
+notify pgrst, 'reload schema';

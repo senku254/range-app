@@ -10,6 +10,7 @@ import '@fontsource/jetbrains-mono/700.css'
 import './index.css'
 import App from './App'
 import { db, ensureSeed, getKV, repairPots } from './db'
+import { startLines } from './lines'
 import { resumeReads } from './read'
 import { keepReminders } from './reminders'
 import { initSync, syncNow } from './sync'
@@ -18,6 +19,8 @@ import { AppGuard, BootNote } from './ui/Boot'
 
 // Sync hooks go in before seeding so every record gets a device-safe id.
 const sync = initSync()
+// What the 8 AM and 8 PM reminders say goes up with each sync.
+startLines()
 const root = createRoot(document.getElementById('root')!)
 let started = false
 const start = () => {

@@ -99,6 +99,13 @@ export async function identity() {
 // Voice notes, uploaded videos and stills from them stay on the device that has them.
 const toRow = (r: Record<string, unknown>) => stripDeviceOnly(r)
 
+let prepare: (() => Promise<unknown>) | null = null
+/** True once this device has the other one's changes, so nothing worked out from old records replaces newer ones. */
+let caughtUp = false
+/** Something to work out from your records just before they go up, so it travels with them. */
+export const beforePush = (f: () => Promise<unknown>) => { prepare = f }
+const prepared = () => prepare?.().catch((e) => console.warn('RANGE before sync', e))
+
 let running: Promise<void> | null = null
 export function syncNow(): Promise<void> {
   if (!running) running = doSync().finally(() => { running = null })
@@ -114,8 +121,13 @@ async function doSync() {
   if (!cfg.linked) return setStatus({ state: 'idle', email: s.user.email })
   setStatus({ state: 'syncing', email: s.user.email })
   try {
+    if (caughtUp) await prepared()
     await push(s.user.id)
-    await pull()
+    if (await pull() || !caughtUp) {
+      caughtUp = true
+      await prepared()
+      await push(s.user.id)
+    }
     const c = readConfig()!
     writeConfig({ ...c, lastSync: Date.now() })
     setStatus({ state: 'idle', lastSync: Date.now(), message: undefined })
@@ -187,6 +199,7 @@ async function pull() {
   const rows = await fetchSince(since)
   await apply(rows)
   if (rows.length) writeConfig({ ...readConfig()!, lastPull: rows[rows.length - 1].synced_at })
+  return rows.length > 0
 }
 
 function markAll() {
@@ -285,7 +298,7 @@ export async function initSync() {
   setStatus({ lastSync: cfg.lastSync })
   syncNow()
   addEventListener('online', () => syncNow())
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' || Object.keys(dirty).length) syncNow() })
   setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 60_000)
 }
 

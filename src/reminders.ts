@@ -9,7 +9,7 @@ import { cloud, readConfig } from './sync'
 const KEY = 'range.push'
 const TABLE = 'range_push'
 
-export type ReminderState = 'unsupported' | 'no-sync' | 'no-setup' | 'blocked' | 'off' | 'on' | 'unknown'
+export type ReminderState = 'unsupported' | 'no-sync' | 'no-setup' | 'old-setup' | 'blocked' | 'off' | 'on' | 'unknown'
 export interface ReminderInfo { state: ReminderState; lastSent?: number; lastTitle?: string; waiting?: boolean }
 
 const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
@@ -28,7 +28,9 @@ export async function reminderInfo(): Promise<ReminderInfo> {
   const c = await cloud()
   if (!c) return { state: 'no-sync' }
   const id = saved()?.id
-  const { data, error } = await c.from(TABLE).select('last_sent_at,last_title,test_at').eq('id', id ?? '-').maybeSingle()
+  const { data, error } = await c.from(TABLE).select('last_sent_at,last_title,test_at,setup').eq('id', id ?? '-').maybeSingle()
+  // The table is there but from before a newer setup.
+  if (error?.code === '42703' || /setup.*does not exist/i.test(error?.message ?? '')) return { state: 'old-setup' }
   if (missing(error)) return { state: 'no-setup' }
   if (error) return { state: 'unknown' }
   if (Notification.permission === 'denied') return { state: 'blocked' }

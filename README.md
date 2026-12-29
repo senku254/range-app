@@ -32,7 +32,7 @@ A personal OS for one person. It's an installable web app (PWA) that runs on a G
 - **Interests**: F1, NBA and the Sixers, film, camera gear, bikes, anime, games, tech (LTT, MKBHD), wrestling and comics, plus up to 8 of your own (any words: a team, a camera, a director), read from Google News.
 - **Review**: week, month and quarter, covering how the week went against your targets, then a few short questions. **Money in detail** folds out for days under the cap, where it went, habits, goals and tips worked out from your own numbers. **Draft with AI** gives Claude the same numbers and fills in the boxes you've left empty, to edit before you save.
 - **You**: training (court counts by itself), habits and sleep, and check-ins with people. **Look for patterns** asks what your last six weeks of sleep, training and habits have in common, from counts RANGE works out itself.
-- **Reminders**: 8 AM to plan the day, 8 PM to close it, and the day before a bill is due, with RANGE closed. See the setup below.
+- **Reminders**: 8 AM to plan the day and 8 PM to close it, each with something from your own records (what's safe to spend, what's due, tomorrow's first thing), and the day before a bill is due. One extra alert a day at most, when 80% of the week's money is gone with two or more days to come. All with RANGE closed. See the setup below.
 
 On the phone the bar holds Today, Ideas, +, Money and Studio. Everything else is under the grid icon at the top right.
 
@@ -101,7 +101,11 @@ They run from the same Supabase project as Sync, so set up Sync first.
 2. Back in **Settings → Reminders**, tap **Turn on for this device**. Do the same on the phone, from the installed app.
 3. Tap **Send a test** and close RANGE. It should arrive within five minutes.
 
-The database checks every five minutes and sends each reminder once a day at most, trying again if a send fails. Bill reminders go out at 10 AM the day before. The 8 AM and 8 PM ones are skipped if you've already planned or closed the day. Each device's push keys sit in your own project, readable only by you. If they arrive late on the Galaxy, set **Settings → Apps → Chrome → Battery** to **Unrestricted**.
+The database checks every five minutes and sends each reminder once a day at most, trying again if a send fails. Bill reminders go out at 10 AM the day before. The 8 AM and 8 PM ones are skipped if you've already planned or closed the day. The money alert goes out between 9 AM and 8 PM, once a week when 80% is gone and once when all of it is, and not when the 8 AM reminder already said it.
+
+RANGE writes the words itself (`src/lines.ts`), a week ahead, and they go up with each sync, so reminders only know what you've logged and synced, and cost nothing. After two days without opening RANGE they stop quoting amounts. Lines with the name of someone from your check-ins are left out, since they show on the lock screen. When the setup changes, Settings asks you to run it again.
+
+Each device's push keys sit in your own project, readable only by you. If they arrive late on the Galaxy, set **Settings → Apps → Chrome → Battery** to **Unrestricted**.
 
 ## Keys (laptop)
 

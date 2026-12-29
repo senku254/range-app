@@ -238,6 +238,26 @@ function parse(raw: string) {
 
 const webLink = (u: unknown): u is string => typeof u === 'string' && u.length <= 250 && /^https?:\/\/[^\s<>"]+$/.test(u) && URL.canParse(u)
 
+/** The links in what someone typed, without the full stop or bracket that came after. "Foo_(film)" keeps its own. */
+function linksIn(text: string) {
+  return (text.match(/https?:\/\/[^\s<>"]+/g) ?? []).map((u) => {
+    for (let last = ''; last !== u;) {
+      last = u
+      u = u.replace(/[.,;:!?'’”\]]+$/, '')
+      if (u.endsWith(')') && u.split(')').length > u.split('(').length) u = u.slice(0, -1)
+    }
+    return u
+  }).filter(webLink)
+}
+/** The page a link is for, so a small difference in how the model wrote it back doesn't matter. */
+const pageOf = (u: string) => {
+  if (!URL.canParse(u)) return ''
+  const { hostname, pathname } = new URL(u)
+  let path = pathname
+  try { path = decodeURIComponent(pathname) } catch { /* as it is */ }
+  return `${hostname.replace(/^www\./, '')}${path.replace(/\/+$/, '')}`
+}
+
 function readSave(v: unknown): Save {
   const s = v as Partial<Save> | null
   const ok = typeof s?.about === 'string' && !!s.about.trim() && s.about.length <= 60_000
@@ -404,22 +424,28 @@ export async function POST(request: Request) {
     if (sent.save) return Response.json(await save(ai, w, readSave(sent.save)), { headers })
     const b = readBody(raw, sent)
     // Only a link the person typed themselves is ever opened.
-    const typed = new Set(b.turns.flatMap((t) => t.role === 'user' ? (t.text.match(/https?:\/\/[^\s<>"')]+/g) ?? []).map((u) => u.replace(/[.,;:!?]+$/, '')) : []))
+    const typed = b.turns.flatMap((t) => t.role === 'user' ? linksIn(t.text) : [])
     let model = b.review ? DEEP : QUICK, web: Web | undefined, out: Out
     // The small model answers, or hands on: to the web once, to the stronger model once, or to both.
     for (;;) {
       out = await ask(ai, w, model, b, web)
       const deeper = !!out.deeper && model === QUICK
       const wanted = web || !Array.isArray(out.lookups) ? [] : out.lookups.slice(0, 2).map((q) => q.trim())
-      const link = wanted.find((q) => typed.has(q) && webLink(q))
+      // What gets opened is the link as they typed it, never the model's version of it.
+      const link = typed.find((u) => wanted.includes(u)) ?? typed.findLast((u) => wanted.some((q) => pageOf(q) === pageOf(u)))
       const asked = link ? [] : wanted.filter((q) => !/https?:\/\//.test(q)).map(searchPhrase).filter((q) => q.length > 2)
-      if (!deeper && !asked.length && !link) break
-      if (link) web = { opened: true, asked: [link], text: await openPage(ai, w, link) ?? 'The page wouldn’t open. It may need a login, or not allow being read this way.', sources: [{ title: new URL(link).hostname, url: link }] }
+      // It asked for something that can't be looked up and left the answer empty: tell it, and let it answer.
+      const stuck = !!wanted.length && !asked.length && !link && !out.answer?.trim()
+      if (!deeper && !asked.length && !link && !stuck) break
+      if (link) {
+        const page = await openPage(ai, w, link)
+        web = { opened: true, asked: [link], text: page ?? 'The page wouldn’t open. It may need a login, or not allow being read this way.', sources: page ? [{ title: new URL(link).hostname, url: link }] : [] }
+      } else if (stuck) web = { opened: true, asked: [], text: 'Nothing was looked up or opened. Answer from what you have, and say what couldn’t be looked up or opened.', sources: [] }
       if (asked.length) web = await lookUp(ai, w, asked)
       if (deeper) model = DEEP
     }
     if (!out.answer?.trim() && !out.suggestions?.length && !out.questions?.length && !out.boxes?.length) throw new Stop('NO_ANSWER', 502)
     const { answer, from, questions, suggestions, boxes } = out
-    return Response.json({ answer, from, questions, suggestions, boxes, web: web && { asked: web.asked, sources: web.sources }, ...await usage(w).catch(() => ({})) }, { headers })
+    return Response.json({ answer, from, questions, suggestions, boxes, web: web?.asked.length ? { asked: web.asked, sources: web.sources } : undefined, ...await usage(w).catch(() => ({})) }, { headers })
   } catch (e) { return failed(e) }
 }

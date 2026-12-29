@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db'
 import { vibrate, ymd } from '../lib'
@@ -8,7 +8,7 @@ import { MAX_FILE_MB } from '../listen'
 import { shortDay } from '../life'
 import { readSave } from '../read'
 import type { Shared } from '../shared'
-import { saveFile, saveLink, SKILLS } from '../skills'
+import { saveFile, saveLink, SKILLS, withFile } from '../skills'
 import { Check } from '../ui/bits'
 import { Sheet } from '../ui/sheet'
 import { toast } from '../ui/toast'
@@ -55,16 +55,18 @@ function ShareFiles({ files, text, onClose }: { files: File[]; text: string; onC
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [src, setSrc] = useState('')
+  const kept = useRef<[number, File][]>([])
   useEffect(() => { const u = URL.createObjectURL(files[0]); setSrc(u); return () => URL.revokeObjectURL(u) }, [files])
   const big = files.find((f) => f.size > MAX_FILE_MB * 1048576)
   const save = async () => {
     setBusy(true); setErr('')
-    const ids: [number, File][] = []
+    // Trying again after running out of room carries on from the files already kept.
+    const ids = kept.current
     try {
-      for (const f of files) {
+      for (const f of files.slice(ids.length)) {
         if (dest.kind === 'save') {
           const s = await db.saves.get(dest.id)
-          await db.saves.update(dest.id, { media: f, mediaName: f.name, todo: 2, ...(note.trim() && s && !s.note.includes(note.trim()) && { note: [s.note, note.trim()].filter(Boolean).join(' · ') }) })
+          await db.saves.update(dest.id, { ...withFile(s, f), ...(note.trim() && s && !s.note.includes(note.trim()) && { note: [s.note, note.trim()].filter(Boolean).join(' · ') }) })
           ids.push([dest.id, f])
         } else ids.push([await saveFile(f, note.trim(), skills, dest.kind === 'board' ? dest.id : undefined), f])
       }

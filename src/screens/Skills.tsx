@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Save, type SaveField } from '../db'
 import { vibrate } from '../lib'
 import { findLinks, LABEL, parseEmbed } from '../embed'
-import { markTried, practiseToday, saveFile, saveLink, SKILL_LABEL, SKILLS, suggest, type Context, type Suggestion } from '../skills'
+import { markTried, practiseToday, saveFile, saveLink, SKILL_LABEL, SKILLS, suggest, withFile, type Context, type Suggestion } from '../skills'
 import { canShareTabAudio, MAX_AUDIO_SEC, MAX_FILE_MB, startRecording, type Recording } from '../listen'
 import { readSave, readsVersion, readState, subscribeReads } from '../read'
 import { stepsOf } from '../routine'
@@ -234,7 +234,7 @@ function useLearn(s: Save, el: () => Element | null) {
     if (!free()) return
     setFault('')
     if (f.size > MAX_FILE_MB * 1048576) return setFault(`That file is over ${MAX_FILE_MB} MB. Trim it or upload a shorter clip.`)
-    try { await db.saves.update(s.id!, { media: f, mediaName: f.name, poster: undefined, todo: 2 }) }
+    try { await db.saves.update(s.id!, withFile(await db.saves.get(s.id!), f)) }
     catch { return setFault('There isn’t room on this device for that file. Free some space or upload a shorter clip.') }
     void readSave(s.id!, { file: f })
   }

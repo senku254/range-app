@@ -199,7 +199,7 @@ function Asked({ qs, live, draft, onPick }: { qs: Question[]; live: boolean; dra
 /** What it searched for, word for word, and the pages the answer came from. */
 const Sources = ({ web }: { web: NonNullable<ChatMessage['web']> }) => (
   <div className="ai-web">
-    <span className="small">{/^https?:/.test(web.asked[0]) ? 'Opened the page you pasted' : <>Searched the web for {web.asked.map((q) => `“${q}”`).join(' and ')}</>}</span>
+    <span className="small">{/^https?:/.test(web.asked[0]) ? web.sources.length ? 'Opened the page you pasted' : 'The page you pasted wouldn’t open' : <>Searched the web for {web.asked.map((q) => `“${q}”`).join(' and ')}</>}</span>
     {web.sources.map((s) => <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer"><span>{s.title}</span><span className="small">{new URL(s.url).hostname.replace(/^www\./, '')}</span></a>)}
   </div>
 )
@@ -246,7 +246,7 @@ function Card({ s, chat, at: [m, k], here, onChange, onGo }: { s: Suggestion; ch
       {routine && s.state === 'open' && <p className="small">Built only from your saves. You pick the days.{replaces && ` It takes over from “${replaces}”, which stays under Earlier routines.`}</p>}
       {draft && s.state === 'open' && about?.notes && <p className="small">The brief you have now stays underneath.</p>}
       {s.state === 'open'
-        ? <div className="row" style={{ gap: 8 }}><button className="btn primary cut stamp" disabled={busy} onClick={yes}>{s.kind === 'tasks' && s.tasks.length === 1 ? 'Add it' : YES[s.kind]}</button>{draft ? <button className="btn" disabled={busy} onClick={onChange}>Change it</button> : <button className="btn" disabled={busy} onClick={() => { void setSuggestion(chat, m, k, 'no'); if (routine) void answerOffer('no') }}>Not now</button>}</div>
+        ? <div className="row" style={{ gap: 8 }}><button className="btn primary cut stamp" disabled={busy} onClick={yes}>{s.kind === 'tasks' && s.tasks.length === 1 ? 'Add it' : YES[s.kind]}</button>{draft ? <button className="btn" disabled={busy} onClick={onChange}>Change it</button> : <button className="btn" disabled={busy} onClick={() => { void setSuggestion(chat, m, k, 'no'); if (routine) void answerOffer('no', 'routine') }}>Not now</button>}</div>
         : draft && s.state === 'done' && here !== s.idea ? <a className="textbtn" style={{ alignSelf: 'flex-start' }} href={`#/ideas/${s.idea}`} onClick={onGo}>Open the board</a>
         : routine && s.state === 'done' ? <a className="textbtn" style={{ alignSelf: 'flex-start' }} href="#/you/training" onClick={onGo}>Pick the days</a>
         : <span className="small">{s.state === 'done' ? (draft ? 'On the board' : 'Done') : draft ? 'Replaced by a newer draft' : 'Left as it was'}</span>}

@@ -67,10 +67,13 @@ export function nextSession(r: Routine, done: Set<number>, today = ymd()) {
 /** Logs a session as ball skills and marks its drills tried. Returns the way back. */
 export async function logSession(r: Routine, n: number, today = ymd()) {
   const s = r.sessions[n], ids = [...new Set(s.drills.map((d) => d.save))]
-  const before = (await db.saves.bulkGet(ids)).filter((v): v is Save => !!v)
-  const id = await db.training.add({ date: today, kind: 'SKILLS', minutes: sessionMinutes(s), effort: 3, note: s.name, createdAt: Date.now(), of: key(r, n) })
-  for (const v of before) await markTried(v.id!)
-  return async () => { await db.training.delete(id); for (const v of before) await db.saves.update(v.id!, { tried: v.tried }) }
+  // All of it or none of it, so a session never counts with its drills left untried.
+  return db.transaction('rw', db.training, db.saves, async () => {
+    const before = (await db.saves.bulkGet(ids)).filter((v): v is Save => !!v)
+    const id = await db.training.add({ date: today, kind: 'SKILLS', minutes: sessionMinutes(s), effort: 3, note: s.name, createdAt: Date.now(), of: key(r, n) })
+    for (const v of before) await markTried(v.id!)
+    return () => db.transaction('rw', db.training, db.saves, async () => { await db.training.delete(id); for (const v of before) await db.saves.update(v.id!, { tried: v.tried }) })
+  })
 }
 
 /* ───────────── the weekly suggestion ───────────── */
@@ -99,8 +102,8 @@ export async function openOffer(now = Date.now()) {
   const save = o.save === undefined ? undefined : await db.saves.get(o.save)
   return save && !save.tried.length ? { ...o, drill: save } : null
 }
-/** Your answer. Without one it's open again, for Undo. */
-export const answerOffer = async (said?: 'yes' | 'no') => { const o = await getKV<Offer | null>('drillOffer', null); if (o) await setKV('drillOffer', { ...o, said }) }
+/** Your answer. Without one it's open again, for Undo. With a `kind`, only an offer of that kind is answered. */
+export const answerOffer = async (said?: 'yes' | 'no', kind?: Offer['kind']) => { const o = await getKV<Offer | null>('drillOffer', null); if (o && (!kind || o.kind === kind)) await setKV('drillOffer', { ...o, said }) }
 
 /** For the assistant: the routine in a line per session. */
 export async function routineLines(today = ymd()): Promise<string[]> {
