@@ -17,7 +17,11 @@ const MARKER = /birthday|b-?day|holiday|anniversary|\bdue\b|deadline|deliver/i
 /** What fills a day, or undefined when there's room in it. `title` is the deadline's own, so its calendar entry isn't counted against it. */
 export function filledBy(events: CalEvent[], day: string, title = ''): string | undefined {
   const own = words(title)
-  const other = (e: CalEvent) => { const w = [...words(e.title)].filter((x) => own.has(x)).length; return !own.size || w < Math.min(2, own.size) }
+  const other = (e: CalEvent) => {
+    const has = words(e.title), same = [...has].filter((x) => own.has(x)).length
+    // One word in common isn't enough: a "Poster workshop" fills the day the "Poster" is due.
+    return same < 2 && !(same && own.size === 1 && (has.size === 1 || MARKER.test(e.title)))
+  }
   const all = eventsOn(events, day).find((e) => e.allDay && !MARKER.test(e.title) && other(e))
   if (all) return `${all.title} is on all day`
   const from = parseYmd(day).getTime(), to = addDays(parseYmd(day), 1).getTime()

@@ -1,4 +1,4 @@
-import { db, getKV, type Idea, type IdeaItem } from './db'
+import { db, getKV, type Idea, type IdeaItem, type Save } from './db'
 import { parseEmbed, resolveShort } from './embed'
 import { readSave, TRIES } from './read'
 
@@ -138,6 +138,12 @@ export async function practiseToday(limit = 2): Promise<Suggestion[]> {
   }
   return picked
 }
+
+/** What changes on a save when it gets a file. A different video takes the old one's lesson with it, unless you wrote that. */
+export const withFile = (s: Save | undefined, f: File): Partial<Save> => ({
+  media: f, mediaName: f.name, poster: undefined, todo: 2,
+  ...(s?.mediaName && { transcript: undefined, tip: undefined, ...(!s.mine?.includes('lesson') && { lesson: undefined, readAt: undefined }) }),
+})
 
 /** Keeps a video (or sound) file in the library, on this device. `readSave` does the rest. */
 export async function saveFile(file: File, note = '', skills?: string[], idea?: number) {

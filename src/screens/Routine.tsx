@@ -50,6 +50,7 @@ export function RoutineSection() {
   const done = useLiveQuery(async () => now ? await doneThisWeek(now, today) : new Set<number>(), [now, today])
   const before = useLiveQuery(() => db.routines.orderBy('createdAt').reverse().filter((r) => !!r.endedAt).toArray(), [])
   const offer = useLiveQuery(() => openOffer(), [])
+  useEffect(() => { void makeOffer() }, [today])
   if (now === undefined || !all || !done || !before) return null
   if (!now && !all.length && !before.length) return null
   const stop = async () => { await db.routines.update(now!.id!, { endedAt: Date.now() }); toast('Stopped. It’s under Earlier routines.', () => db.routines.update(now!.id!, { endedAt: undefined })) }
@@ -58,12 +59,11 @@ export function RoutineSection() {
     <Section title="Your routine" action={now ? <button className="textbtn" onClick={() => openAssistant('Change my training routine')}>Change it</button> : undefined}>
       <div className="stack" style={{ gap: 16 }}>
         {now ? <Sessions r={now} done={done} today={today} saves={all} />
-          : offer ? <DrillOffer />
-          : <div className="card stack" style={{ gap: 12 }}>
+          : offer?.kind !== 'routine' && <div className="card stack" style={{ gap: 12 }}>
               <p className="body" style={{ margin: 0 }}>{n >= ENOUGH ? `You have ${n} drills with steps, enough for three short sessions a week.` : n ? `${n} of ${ENOUGH} drills with steps. At ${ENOUGH}, RANGE can build you a routine from them.` : `Save ${ENOUGH} basketball drills and RANGE can build you a routine from them.`}</p>
               {n >= ENOUGH && <button className="btn sm light" style={{ alignSelf: 'flex-start' }} onClick={() => openAssistant(BUILD)}>Build a routine</button>}
             </div>}
-        {now && offer && <DrillOffer />}
+        {offer && <DrillOffer />}
         {(now || !!before.length) && <div className="stack" style={{ gap: 0 }}>
           {now && <button className="textbtn quiet" style={{ alignSelf: 'flex-start' }} onClick={stop}>Stop this routine</button>}
           {!!before.length && <Earlier list={before} />}

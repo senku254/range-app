@@ -451,8 +451,14 @@ function Brief({ idea }: { idea: Idea }) {
   const [title, setTitle] = useState(idea.title)
   const [brief, setBrief] = useState(idea.brief)
   const [sure, setSure] = useState(false)
-  // Also when a draft lands on the board from the assistant while this is open.
-  useEffect(() => { setTitle(idea.title); setBrief(idea.brief) }, [idea.id, idea.title, idea.brief])
+  // Also when a draft lands on the board from the assistant while this is open. What you're in the middle of typing stays.
+  const was = useRef(idea)
+  useEffect(() => {
+    const old = was.current
+    was.current = idea
+    setTitle((t) => old.id !== idea.id || t === old.title ? idea.title : t)
+    setBrief((b) => old.id !== idea.id || b === old.brief ? idea.brief : b)
+  }, [idea.id, idea.title, idea.brief]) // eslint-disable-line
   const save = (patch: Partial<Idea>) => db.ideas.update(idea.id!, patch)
   return (
     <div className="grid-12">

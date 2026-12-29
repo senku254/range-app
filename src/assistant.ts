@@ -189,23 +189,23 @@ export const recentChat = async () => {
   return c && Date.now() - c.updatedAt < SAME_CHAT_MS ? c.id : undefined
 }
 
-const push = (id: number, m: ChatMessage, idea?: number) => db.transaction('rw', db.chats, async () => {
+const push = (id: number, m: ChatMessage, idea?: number | null) => db.transaction('rw', db.chats, async () => {
   const c = await db.chats.get(id)
   if (!c) return false
   // A new draft for a board, or a new routine, takes over from the one before it, so only one can be added.
   const draftOf = (s: Suggestion) => s.kind === 'idea_draft' ? `board ${s.idea}` : s.kind === 'routine' ? s.kind : ''
   const drafts = new Set((m.suggestions ?? []).map(draftOf).filter(Boolean))
   const before = drafts.size ? c.messages.map((x) => x.suggestions ? { ...x, suggestions: x.suggestions.map((s) => s.state === 'open' && drafts.has(draftOf(s)) ? { ...s, state: 'no' as const } : s) } : x) : c.messages
-  await db.chats.update(id, { messages: [...before, m], updatedAt: m.at, ...(idea !== undefined && { idea }) })
+  await db.chats.update(id, { messages: [...before, m], updatedAt: m.at, ...(idea !== undefined && { idea: idea ?? undefined }) })
   return true
 })
 
-/** Adds your question to a conversation (a new one without an id) and returns the conversation's id. The answer follows by itself. `idea` = the board that's open. */
-export async function send(text: string, where: string, chatId?: number, idea?: number): Promise<number> {
+/** Adds your question to a conversation (a new one without an id) and returns the conversation's id. The answer follows by itself. `idea` = the board that's open; null lets go of the one the chat was about. */
+export async function send(text: string, where: string, chatId?: number, idea?: number | null): Promise<number> {
   const m: ChatMessage = { who: 'me', text: text.trim().slice(0, 4000), at: Date.now() }
   if (chatId !== undefined && waiting.has(chatId)) return chatId
   let id = chatId
-  if (id === undefined || !(await push(id, m, idea))) id = await db.chats.add({ createdAt: m.at, updatedAt: m.at, messages: [m], ...(idea !== undefined && { idea }) })
+  if (id === undefined || !(await push(id, m, idea))) id = await db.chats.add({ createdAt: m.at, updatedAt: m.at, messages: [m], ...(idea != null && { idea }) })
   void answer(id, where)
   return id
 }

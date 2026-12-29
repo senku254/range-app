@@ -71,7 +71,7 @@ function Jobs() {
           </div>
           <div className="between" style={{ marginTop: -4 }}><span style={{ fontSize: 15, color: 'var(--muted)' }}>{STAGES[j.stage]}</span>
             <button onClick={() => { vibrate(20); setStage(j, Math.min(4, j.stage + 1)) }} className="textbtn">{j.stage === 3 ? 'Delivered' : `To ${STAGES[j.stage + 1].toLowerCase()}`} <Icon name="arrow" size={14} /></button></div>
-          <JobSteps j={j} />
+          <JobSteps j={j} twin={active.some((o) => o.id !== j.id && o.title.trim().toLowerCase() === j.title.trim().toLowerCase())} />
           {j.stage >= 1 && <JobTips title={j.title} kind={j.kind} stage={j.stage} />}
           <JobFee j={j} />
         </Tilt>
@@ -123,10 +123,11 @@ function JobFee({ j, inline }: { j: Job; inline?: boolean }) {
 }
 
 /** The steps a job was broken into, next one first, or a way to break it up. They're ordinary tasks, so they also show on Today. */
-function JobSteps({ j }: { j: Job }) {
+/** `twin` = another open job has the same title, so the question says which one is meant. */
+function JobSteps({ j, twin }: { j: Job; twin: boolean }) {
   const steps = useLiveQuery(() => db.tasks.filter((t) => t.jobId === j.id).toArray(), [j.id])
   if (!steps) return null
-  if (!steps.length) return <button className="textbtn" style={{ marginTop: 4 }} onClick={() => openAssistant(`Break “${j.title}” into steps`)}>Break it into steps</button>
+  if (!steps.length) return <button className="textbtn" style={{ marginTop: 4 }} onClick={() => openAssistant(`Break “${j.title}”${twin ? ` (${j.due ? `the one due ${j.due}` : 'the one with no date'})` : ''} into steps`)}>Break it into steps</button>
   const open = steps.filter((t) => !t.done).sort((a, b) => a.date.localeCompare(b.date) || a.id! - b.id!)
   return (
     <div style={{ marginTop: 8 }}>

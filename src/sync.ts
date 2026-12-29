@@ -99,6 +99,13 @@ export async function identity() {
 // Voice notes, uploaded videos and stills from them stay on the device that has them.
 const toRow = (r: Record<string, unknown>) => stripDeviceOnly(r)
 
+let prepare: (() => Promise<unknown>) | null = null
+/** True once this device has the other one's changes, so nothing worked out from old records replaces newer ones. */
+let caughtUp = false
+/** Something to work out from your records just before they go up, so it travels with them. */
+export const beforePush = (f: () => Promise<unknown>) => { prepare = f }
+const prepared = () => prepare?.().catch((e) => console.warn('RANGE before sync', e))
+
 let running: Promise<void> | null = null
 export function syncNow(): Promise<void> {
   if (!running) running = doSync().finally(() => { running = null })
@@ -114,8 +121,16 @@ async function doSync() {
   if (!cfg.linked) return setStatus({ state: 'idle', email: s.user.email })
   setStatus({ state: 'syncing', email: s.user.email })
   try {
+    // Closing RANGE: what you logged goes first, since the phone may stop the page at any moment.
+    const leaving = document.visibilityState === 'hidden'
+    if (caughtUp && !leaving) await prepared()
     await push(s.user.id)
-    await pull()
+    if (caughtUp && leaving) { await prepared(); await push(s.user.id) }
+    if (await pull() || !caughtUp) {
+      caughtUp = true
+      await prepared()
+      await push(s.user.id)
+    }
     const c = readConfig()!
     writeConfig({ ...c, lastSync: Date.now() })
     setStatus({ state: 'idle', lastSync: Date.now(), message: undefined })
@@ -123,6 +138,9 @@ async function doSync() {
     setStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) })
   }
 }
+
+/** What this device sent up since it opened, to tell its own changes from the other device's when they come back. */
+const sent = new Map<string, number>()
 
 async function push(userId: string) {
   const entries = Object.entries(dirty)
@@ -137,6 +155,7 @@ async function push(userId: string) {
     }))
     const { error } = await client!.from(REMOTE).upsert(rows, { onConflict: 'user_id,tbl,id' })
     if (error) throw new Error(error.message)
+    for (const r of rows) sent.set(`${r.tbl}|${r.id}`, r.updated_at)
     // Only clear entries that didn't change again while we were pushing.
     for (const [k, ts] of batch) if (dirty[k] === ts) delete dirty[k]
     saveDirty()
@@ -180,6 +199,7 @@ async function apply(rows: RemoteRow[]) {
   } finally { applying = false }
 }
 
+/** Brings the other device's changes in. True when there were any. */
 async function pull() {
   const cfg = readConfig()!
   // A minute of overlap covers rows committed slightly out of order.
@@ -187,6 +207,7 @@ async function pull() {
   const rows = await fetchSince(since)
   await apply(rows)
   if (rows.length) writeConfig({ ...readConfig()!, lastPull: rows[rows.length - 1].synced_at })
+  return rows.some((r) => (!cfg.lastPull || r.synced_at > cfg.lastPull) && sent.get(`${r.tbl}|${r.id}`) !== Number(r.updated_at))
 }
 
 function markAll() {
@@ -285,7 +306,7 @@ export async function initSync() {
   setStatus({ lastSync: cfg.lastSync })
   syncNow()
   addEventListener('online', () => syncNow())
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' || Object.keys(dirty).length) syncNow() })
   setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 60_000)
 }
 

@@ -87,7 +87,8 @@ async function read(id: number, from: From): Promise<Read & { filled: string[] }
   if (s.todo) await db.saves.update(id, { todo: s.todo - 1 })
   const ai = await import('./ai')
   const [claude, gemini] = await Promise.all([identity().then(Boolean).catch(() => false), getKV('geminiKey', '').then(Boolean)])
-  const notes: string[] = []
+  // `basis` = what the read rests on; it goes again if that couldn't be read.
+  const basis: string[] = [], notes: string[] = []
   let again = false
 
   if (s.url && !s.caption) {
@@ -105,9 +106,9 @@ async function read(id: number, from: From): Promise<Read & { filled: string[] }
     if (!a.ok && a.why === 'long') { await db.saves.update(id, { todo: undefined }); return { filled: [], error: `That file runs ${Math.round((a.seconds ?? 0) / 60)} minutes. RANGE reads files up to ${MAX_DECODE_SEC / 60} minutes on the phone, so trim it to the part you want in your gallery, then upload it again.` } }
     if (from.file.type.startsWith('video') || !a.ok) { const f = await grabFrames(from.file); stills = f.frames; poster = f.poster }
     if (!a.ok && !stills.length) { await db.saves.update(id, { todo: undefined }); return { filled: [], error: 'Couldn’t read that file. Try an MP4 or MOV straight from your phone’s gallery.' } }
-    if (a.ok) { sound = a.wav; if (a.truncated) { cut = MAX_AUDIO_SEC; notes.push(`It’s a long one, so the transcript covers the first ${MAX_AUDIO_SEC / 60} minutes.`) } }
-    else notes.push('There was no sound in it, so this comes from the picture.')
-  } else if (from.stills && !sound) notes.push('No sound came through, so this comes from the picture.')
+    if (a.ok) { sound = a.wav; if (a.truncated) { cut = MAX_AUDIO_SEC; basis.push(`It’s a long one, so the transcript covers the first ${MAX_AUDIO_SEC / 60} minutes.`) } }
+    else basis.push('There was no sound in it, so this comes from the picture.')
+  } else if (from.stills && !sound) basis.push('No sound came through, so this comes from the picture.')
   if (!from.file && stills.length && !s.thumb) poster = `data:image/jpeg;base64,${stills[Math.min(1, stills.length - 1)].data}`
   const media = !!sound || !!stills.length
 
@@ -139,8 +140,16 @@ async function read(id: number, from: From): Promise<Read & { filled: string[] }
   }
   // Without Claude, Gemini reads the sound and the stills by itself.
   let quick: { skills: string[]; tip: string } | undefined
-  if (!filed && media) { watched = await ai.learnFromMedia({ audio: sound, frames: stills, title: s.caption ?? s.title, note: s.note, truncatedAt: cut }); if (sound) transcript = watched.transcript }
-  else if (!filed && !watched && gemini && (s.caption || s.title || s.note)) quick = await ai.classifySave(s.caption ?? s.title, s.note, s.url).catch(() => undefined)
+  if (!filed && media) {
+    try { watched = await ai.learnFromMedia({ audio: sound, frames: stills, title: s.caption ?? s.title, note: s.note, truncatedAt: cut }); if (sound) transcript = watched.transcript }
+    catch (err) {
+      // With a caption or a note there's still something to go by. A file that's kept is read again later.
+      if (!s.caption && !s.note) throw err
+      if (from.file && ['LIMIT', 'OFFLINE'].includes(codeOf(err))) again = true
+      basis.length = 0
+      notes.push(`The video couldn’t be read, so this goes by the words with it. ${ai.aiErrorText(err)}`)
+    }
+  } else if (!filed && !watched && gemini && (s.caption || s.title || s.note)) quick = await ai.classifySave(s.caption ?? s.title, s.note, s.url).catch(() => undefined)
 
   // Read again: you may have changed it, or removed it, in the meantime.
   const now = await db.saves.get(id)
@@ -151,7 +160,8 @@ async function read(id: number, from: From): Promise<Read & { filled: string[] }
   if (filed?.title && patch.title) filled.push('title')
   const lesson = (filed && (filed.steps.length > 1 ? filed.steps.map((t, i) => `${i + 1}. ${t}`).join('\n') : filed.steps[0] || filed.gist)) || watched?.lesson || ''
   const picked = filed?.skills.length ? filed.skills : watched?.skills.length ? watched.skills : quick?.skills.length ? quick.skills : tagSkills(`${now.caption ?? now.title} ${now.note} ${lesson}`)
-  if (picked.length && !mine.has('skills')) {
+  // A read that worked and found no skill takes back the ones RANGE put there before.
+  if ((picked.length || ((filed || watched) && now.autoSkills?.length)) && !mine.has('skills')) {
     // Skills RANGE put there before give way to these; the ones you picked stay.
     const yours = now.skills.filter((k) => !now.autoSkills?.includes(k)), auto = picked.filter((k) => !yours.includes(k))
     patch.skills = [...yours, ...auto]; patch.autoSkills = auto
@@ -168,7 +178,7 @@ async function read(id: number, from: From): Promise<Read & { filled: string[] }
   if (transcript !== undefined) patch.transcript = transcript
   if (poster) patch.poster = poster
   await db.saves.update(id, patch)
-  return { note: notes.join(' ') || undefined, filled }
+  return { note: [...basis, ...notes].join(' ') || undefined, filled }
 }
 
 /** Without the tracking a share button adds: Claude only opens short addresses, and the page is the same. */

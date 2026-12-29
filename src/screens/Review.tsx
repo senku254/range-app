@@ -67,7 +67,10 @@ async function stats(from: string, to: string, startMs: number, endMs: number, p
     countedDays(startMs, endMs),
     getKitOn(), db.board.toArray(),
   ])
-  const [log, shots] = await Promise.all([getKV<FocusDone[]>('focusDoneLog', []), db.ideaItems.filter((x) => x.kind === 'SHOT' && !!x.doneAt && x.doneAt >= startMs && x.doneAt <= endMs).toArray()])
+  const [log, ticked, shots] = await Promise.all([getKV<FocusDone[]>('focusDoneLog', []),
+    // By the day it was finished, not the day it was planned for.
+    db.tasks.filter((t) => t.done && (t.doneAt ? t.doneAt >= startMs && t.doneAt <= endMs : t.date >= from && t.date <= to)).toArray(),
+    db.ideaItems.filter((x) => x.kind === 'SHOT' && !!x.doneAt && x.doneAt >= startMs && x.doneAt <= endMs).toArray()])
   const inside = (at?: number) => !!at && at >= startMs && at <= endMs
   const sum = (k: string) => money.filter((m) => m.kind === k).reduce((a, b) => a + b.amount, 0)
   const cap = (await getPlan())?.dailyCap ?? DEFAULT_PLAN.dailyCap
@@ -93,8 +96,8 @@ async function stats(from: string, to: string, startMs: number, endMs: number, p
     saved: sum('saved'), spent: sum('spent'), earned: sum('earned'),
     everyday: money.filter(isEveryday).reduce((a, b) => a + b.amount, 0), capTotal: cap * days,
     // By name, so a draft can say what was finished and not only how many.
-    finished: [...new Set([...jobs.filter((j) => inside(j.doneAt)).map((j) => `${j.title} (delivered)`), ...tasks.filter((t) => t.done).map((t) => t.title), ...log.filter((d) => inside(d.at)).map((d) => d.title)])].slice(0, 25),
-    shotsGot: shots.length,
+    finished: [...new Set([...jobs.filter((j) => inside(j.doneAt)).map((j) => `${j.title} (delivered)`), ...ticked.map((t) => t.title), ...log.filter((d) => inside(d.at)).map((d) => d.title)])].slice(0, 25),
+    shotsGot: shots.length, shotNames: shots.map((x) => x.text.trim()).filter(Boolean).slice(0, 12),
     jobsOpen: jobs.filter((j) => j.stage < 4).length,
     gates,
     next90: { done: vt.filter((t) => t.done).length, total: vt.length },
@@ -136,7 +139,7 @@ export default function Review() {
       const ask = period === 'quarter'
         ? `Draft my ${period} review. "answer": 2 short lines, what slipped and one pattern you notice.`
         : `Draft my ${period} review. "answer": 3 short lines, what slipped, one pattern you notice, and one money tip for next ${period} drawn from the money numbers (name the habit and roughly what changing it saves in KES).`
-      const d = await draftReview(`${ask} Base it on these period numbers and the records. Name the actual jobs, tasks, shots and buys. The "next" box, if there is one, is a single specific thing under 60 characters that starts with a verb, because it goes on Today. Finished in this period: ${s.finished.join('; ') || 'nothing logged'}.${s.shotsGot ? ` ${s.shotsGot} shots got.` : ''} ${facts}${money}`, boxes)
+      const d = await draftReview(`${ask} Base it on these period numbers and the records. Name the actual jobs, tasks, shots and buys. The "next" box, if there is one, is a single specific thing under 60 characters that starts with a verb, because it goes on Today. Finished in this period: ${s.finished.join('; ') || 'nothing logged'}.${s.shotsGot ? ` ${s.shotsGot} shots got${s.shotNames.length ? `: ${s.shotNames.join('; ')}` : ''}.` : ''} ${facts}${money}`, boxes)
       // Only empty boxes are filled: what you've written yourself stays.
       const empty = boxes.filter(([k]) => !draft[k]?.trim() && d.boxes[k])
       setDraft((now) => ({ ...now, ...Object.fromEntries(empty.filter(([k]) => !now[k]?.trim()).map(([k]) => [k, d.boxes[k]])) }))

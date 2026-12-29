@@ -7,15 +7,25 @@ self.addEventListener('fetch', (e) => {
 })
 async function keepShared(request) {
   const open = (q) => Response.redirect(`/?${new URLSearchParams(q)}`, 303)
+  const wrote = []
+  let cache
   try {
     const form = await request.formData()
     const text = ['share_title', 'share_text', 'share_url'].map((k) => form.get(k)).filter((v) => typeof v === 'string' && v).join('\n')
     const files = form.getAll('media').filter((f) => typeof f !== 'string' && f.size)
     if (!files.length) return open({ share_text: text })
-    const cache = await caches.open('range-shared'), key = String(Date.now())
-    await Promise.all(files.map((f, i) => cache.put(`/shared/${key}/${i}`, new Response(f, { headers: { 'Content-Type': f.type || 'video/mp4' } }))))
+    const key = String(Date.now())
+    cache = await caches.open('range-shared')
+    for (const [i, f] of files.entries()) {
+      wrote.push(`/shared/${key}/${i}`)
+      await cache.put(wrote[i], new Response(f, { headers: { 'Content-Type': f.type || 'video/mp4' } }))
+    }
     // Last, so a share that ran out of room halfway is never picked up.
     await cache.put(`/shared/${key}`, Response.json({ text, names: files.map((f) => f.name) }))
     return open({ shared: key })
-  } catch { return open({ shared: 'lost' }) }
+  } catch {
+    // No room, most likely. What was written goes, so it doesn't take up more.
+    for (const k of wrote) await cache.delete(k).catch(() => {})
+    return open({ shared: 'lost' })
+  }
 }
