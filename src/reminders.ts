@@ -8,6 +8,8 @@ import { cloud, readConfig } from './sync'
 
 const KEY = 'range.push'
 const TABLE = 'range_push'
+/** The setup this version of RANGE needs. Goes up together with the number in supabase/reminders.sql. */
+const SETUP = 2
 
 export type ReminderState = 'unsupported' | 'no-sync' | 'no-setup' | 'old-setup' | 'blocked' | 'off' | 'on' | 'unknown'
 export interface ReminderInfo { state: ReminderState; lastSent?: number; lastTitle?: string; waiting?: boolean }
@@ -33,6 +35,7 @@ export async function reminderInfo(): Promise<ReminderInfo> {
   if (error?.code === '42703' || /setup.*does not exist/i.test(error?.message ?? '')) return { state: 'old-setup' }
   if (missing(error)) return { state: 'no-setup' }
   if (error) return { state: 'unknown' }
+  if (data && data.setup < SETUP) return { state: 'old-setup' }
   if (Notification.permission === 'denied') return { state: 'blocked' }
   if (!data) return { state: 'off' }
   return { state: 'on', lastSent: data.last_sent_at ? new Date(data.last_sent_at).getTime() : undefined, lastTitle: data.last_title ?? undefined, waiting: !!data.test_at }

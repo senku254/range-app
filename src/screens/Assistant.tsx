@@ -67,7 +67,8 @@ export default function Assistant({ route, where, sub, first, beside, onClose }:
     setText(''); setList(false)
     // While it's asking, what you type answers the question that's showing.
     if (to && to === id && open) return reply(to, open.findIndex((x) => x.a === undefined), q, about)
-    setId(await send(q, about, to ?? undefined, idea))
+    // The chat stays about a board you've left only while a draft for it is under way.
+    setId(await send(q, about, to ?? undefined, idea ?? (drafted || last?.questions?.length ? undefined : null)))
   }
   useEffect(() => { recentChat().then((c) => setId((now) => now === undefined ? c ?? null : now)) }, [])
   // A question handed over from search is asked once, in a conversation of its own.

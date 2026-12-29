@@ -56,6 +56,7 @@ function ShareFiles({ files, text, onClose }: { files: File[]; text: string; onC
   const [err, setErr] = useState('')
   const [src, setSrc] = useState('')
   const kept = useRef<[number, File][]>([])
+  const [some, setSome] = useState(false)
   useEffect(() => { const u = URL.createObjectURL(files[0]); setSrc(u); return () => URL.revokeObjectURL(u) }, [files])
   const big = files.find((f) => f.size > MAX_FILE_MB * 1048576)
   const save = async () => {
@@ -70,7 +71,11 @@ function ShareFiles({ files, text, onClose }: { files: File[]; text: string; onC
           ids.push([dest.id, f])
         } else ids.push([await saveFile(f, note.trim(), skills, dest.kind === 'board' ? dest.id : undefined), f])
       }
-    } catch { setBusy(false); setErr('There isn’t room on this device for that file. Free some space, or trim it and share it again.'); return }
+    } catch {
+      setBusy(false); setSome(!!ids.length)
+      setErr(ids.length ? `${ids.length} of ${files.length} are saved. There isn’t room on this device for the rest. Free some space, then tap Save again.` : 'There isn’t room on this device for that file. Free some space, or trim it and share it again.')
+      return
+    }
     vibrate([30, 40, 30]); toast('Saved. RANGE is reading it now.'); onClose()
     for (const [id, f] of ids) void readSave(id, { file: f }).then(async (r) => { const s = await db.saves.get(id); toast(r.error ?? `Read “${s?.title || 'your video'}”. It’s in Studio, under Skills.`) })
   }
@@ -81,13 +86,14 @@ function ShareFiles({ files, text, onClose }: { files: File[]; text: string; onC
   ]
   return (
     <Sheet title={files.length > 1 ? `Keep these ${files.length}` : 'Keep this video'} onClose={onClose}>
-      {files[0].type.startsWith('audio') ? <audio src={src} controls style={{ width: '100%' }} /> : <video src={src} controls muted playsInline preload="metadata" style={{ width: '100%', maxHeight: 220, background: '#000', display: 'block' }} />}
+      {files[0].type.startsWith('audio') ? <audio src={src || undefined} controls style={{ width: '100%' }} /> : <video src={src || undefined} controls muted playsInline preload="metadata" style={{ width: '100%', maxHeight: 220, background: '#000', display: 'block' }} />}
       {big ? <><p role="alert" className="body">That file is over {MAX_FILE_MB} MB. Trim it to the part you want in your gallery, then share it again.</p><button onClick={onClose} className="btn">OK</button></> : <>
         <label className="field"><span className="label">What’s in it?</span>
           <input className="input" value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="Between-the-legs into a pull-up" />
           <span className="small">RANGE listens, and looks at a picture every couple of seconds. Quick moves can fall in between, so a few words help.</span>
         </label>
-        <Options list={list} value={dest} onPick={setDest} />
+        {/* Once some are kept, the rest go to the same place. */}
+        <Options list={some ? list.filter(({ d }) => JSON.stringify(d) === JSON.stringify(dest)) : list} value={dest} onPick={setDest} />
         {dest.kind !== 'save' && <SkillChips value={skills} onChange={setSkills} />}
         {err && <p role="alert" className="small" style={{ color: 'var(--orange)', margin: 0 }}>{err}</p>}
         <button onClick={save} disabled={busy} className="btn primary cut stamp" style={{ height: 56, fontSize: 16 }}>Save</button>

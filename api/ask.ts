@@ -108,7 +108,7 @@ FACTS
 - Links and videos are read when they're saved to the skill library, and "skillLibrary" holds what each one teaches. If a save there has no lesson, it hasn't been read: say so. An Instagram or TikTok video can't be opened from its link, so for those the way in is a screen recording shared to RANGE, or Listen while it plays on the laptop. A YouTube link pasted here has to be saved to the library first.
 
 THE WEB
-- "lookups": when the person asks for something the records can't hold and the web can, such as a price, opening hours or how something is done, put one or two short search phrases there and leave "answer" empty. The app searches, then asks you again with what it found in <web>. Never say you'll look something up without filling "lookups".
+- "lookups": when the person asks for something the records can't hold and the web can, such as a price, opening hours or how something is done, put one or two short search phrases there and leave "answer" empty. The app searches, then asks you again with what it found in <web>. Never say you'll look something up without filling "lookups". A phrase goes to a search engine, so it holds only the thing itself: no amounts from the records, no client or person's name, and no job, board or goal title unless that's what they asked you to look up.
 - When their message has a link to an ordinary web page and they want to know what's on it, put that exact link in "lookups" on its own and the app opens it.
 - If they didn't ask for outside facts, answer from the records and leave "lookups" empty. You can offer to look something up.
 - The phrases go to a search engine, so write only the thing being looked for: "20 litre microwave price Nairobi". Never put in the person's amounts, budget, names, plans or anything else from the records.
@@ -252,10 +252,19 @@ function linksIn(text: string) {
 /** The page a link is for, so a small difference in how the model wrote it back doesn't matter. */
 const pageOf = (u: string) => {
   if (!URL.canParse(u)) return ''
-  const { hostname, pathname } = new URL(u)
+  const { host, pathname } = new URL(u)
   let path = pathname
   try { path = decodeURIComponent(pathname) } catch { /* as it is */ }
-  return `${hostname.replace(/^www\./, '')}${path.replace(/\/+$/, '')}`
+  return `${host.replace(/^www\./, '')}${path.replace(/\/+$/, '')}`
+}
+
+/** The typed link a written-back one stands for. Of two to the same page, the one that shares the most after the "?". */
+function nearest(q: string, typed: string[]) {
+  const page = pageOf(q)
+  if (!page) return
+  const parts = [...new URL(q).searchParams].map(([k, v]) => `${k}=${v}`)
+  const shared = (u: string) => { const has = [...new URL(u).searchParams].map(([k, v]) => `${k}=${v}`); return parts.filter((x) => has.includes(x)).length }
+  return typed.filter((u) => pageOf(u) === page).sort((a, b) => shared(b) - shared(a))[0]
 }
 
 function readSave(v: unknown): Save {
@@ -320,17 +329,32 @@ async function ask(ai: Anthropic, w: Who, model: Model, b: Body, web?: Web): Pro
 
 interface Web { asked: string[]; text: string; sources: { title: string; url: string }[]; opened?: boolean }
 
+const SCREEN = 'monitors?|tvs?|videos?|cameras?|footage|displays?|screens?|hdmi|projectors?|resolution'
+const BUDGET = new RegExp(`\\b(?:under|below|less than|up to|within|around|about|for|budget(?: of| is)?|max(?:imum)?)\\s+(?!20[2-4]\\d\\b)(?:\\d[\\d.,]{2,}k?|\\d[\\d.,]*k(?!\\s+(?:${SCREEN})\\b))\\b`, 'gi')
+const NOT_A_NAME = /^(?:food|transport|data|bills|out|household|personal|gifts|cash|fees|other|earned|spent|goals|of|at|for|is)$/i
+/** Drops a bare number from a search phrase when it's an amount in the records. "RTX 4090" stays when the records call something that. */
+export function dropAmounts(q: string, records: string): string {
+  const amounts = new Set([...records.matchAll(/(?<![\w.,-])(?:\d{1,3}(?:,\d{3})+|\d{3,})(?![\w-])/g)].map((m) => Number(m[0].replace(/,/g, ''))).filter((n) => n < 2020 || n > 2049))
+  const words = q.split(/\s+/)
+  return words.filter((w, i) => {
+    const m = w.match(/^(\d[\d,]*(?:\.\d+)?)(k?)[,.;?]*$/i)
+    if (!m || !amounts.has(Number(m[1].replace(/,/g, '')) * (m[2] ? 1000 : 1))) return true
+    if (m[2] && new RegExp(`^(?:${SCREEN})$`, 'i').test(words[i + 1] ?? '')) return true
+    const before = words[i - 1] ?? ''
+    return /^[a-z][\w-]*$/i.test(before) && !NOT_A_NAME.test(before) && new RegExp(`(?<!\\w)${before} ${m[1]}(?!\\w)`, 'i').test(records)
+  }).join(' ')
+}
 /** Amounts of money and check-in labels come out of a search phrase, whatever the model was told. Exported for tests. */
 export const searchPhrase = (q: string) => q
   .replace(/\bPerson \d+\b/gi, ' ')
-  .replace(/\b(?:kes|kshs?|shillings?)\b\.?\s*[\d.,]+\s*(?:k|m)?\b/gi, ' ')
+  .replace(/\b(?:kes|kshs?|shillings?)\.?\s*\d[\d.,]*\s*(?:k|m)?\b/gi, ' ')
   .replace(/\b[\d.,]*\d\s*(?:k|m)?\s*(?:kes|kshs?|shillings?|bob)\b/gi, ' ')
-  .replace(/\b(?:under|below|less than|up to|within|around|about|for|budget(?: of)?|max(?:imum)?)\s+(?!20[2-4]\d\b)\d[\d.,]{2,}\b/gi, ' ')
+  .replace(BUDGET, ' ')
   .replace(/\b\d{1,3}(?:,\d{3})+\b|\b\d{5,}\b|\b\d{2,}k\b/gi, ' ')
   .replace(/\b(?:under|below|over|above|around|about|within|for|budget(?: of)?|max(?:imum)?|less than|up to)\s*(?=$|[,;]|\s{2})/gi, ' ')
   .replace(/\s+/g, ' ').trim().slice(0, 120)
 
-async function lookUp(ai: Anthropic, w: Who, asked: string[]): Promise<Web> {
+async function lookUp(ai: Anthropic, w: Who, asked: string[], late: () => boolean): Promise<Web> {
   const messages: Anthropic.MessageParam[] = [{ role: 'user', content: asked.map((q) => `- ${q}`).join('\n') }]
   const parts: Anthropic.ContentBlock[] = []
   for (let go = 0; go < 3; go++) {
@@ -340,7 +364,7 @@ async function lookUp(ai: Anthropic, w: Who, asked: string[]): Promise<Web> {
       tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 3, allowed_callers: ['direct'], user_location: { type: 'approximate', city: 'Nairobi', timezone: 'Africa/Nairobi' } }],
     }).catch((e) => { throw e instanceof Anthropic.BadRequestError && /web.?search/i.test(e.message) ? new Stop('NO_SEARCH', 502) : e })
     parts.push(...msg.content)
-    if (msg.stop_reason !== 'pause_turn') break
+    if (msg.stop_reason !== 'pause_turn' || late()) break
     messages.push({ role: 'assistant', content: msg.content })
   }
   const text = parts.flatMap((c) => c.type === 'text' ? [c.text] : []).join('').trim()
@@ -426,14 +450,16 @@ export async function POST(request: Request) {
     // Only a link the person typed themselves is ever opened.
     const typed = b.turns.flatMap((t) => t.role === 'user' ? linksIn(t.text) : [])
     let model = b.review ? DEEP : QUICK, web: Web | undefined, out: Out
+    // Vercel stops a request at five minutes, and one ask can take a minute and a half. Late on, nothing new is started.
+    const began = Date.now(), late = () => Date.now() - began > 110_000
     // The small model answers, or hands on: to the web once, to the stronger model once, or to both.
     for (;;) {
       out = await ask(ai, w, model, b, web)
-      const deeper = !!out.deeper && model === QUICK
-      const wanted = web || !Array.isArray(out.lookups) ? [] : out.lookups.slice(0, 2).map((q) => q.trim())
+      const deeper = !!out.deeper && model === QUICK && !late()
+      const wanted = web || late() || !Array.isArray(out.lookups) ? [] : out.lookups.slice(0, 2).map((q) => q.trim())
       // What gets opened is the link as they typed it, never the model's version of it.
-      const link = typed.find((u) => wanted.includes(u)) ?? typed.findLast((u) => wanted.some((q) => pageOf(q) === pageOf(u)))
-      const asked = link ? [] : wanted.filter((q) => !/https?:\/\//.test(q)).map(searchPhrase).filter((q) => q.length > 2)
+      const link = typed.find((u) => wanted.includes(u)) ?? wanted.map((q) => nearest(q, typed)).find((u) => u)
+      const asked = link ? [] : wanted.filter((q) => !/https?:\/\//.test(q)).map((q) => dropAmounts(searchPhrase(q), b.records)).filter((q) => q.length > 2)
       // It asked for something that can't be looked up and left the answer empty: tell it, and let it answer.
       const stuck = !!wanted.length && !asked.length && !link && !out.answer?.trim()
       if (!deeper && !asked.length && !link && !stuck) break
@@ -441,7 +467,7 @@ export async function POST(request: Request) {
         const page = await openPage(ai, w, link)
         web = { opened: true, asked: [link], text: page ?? 'The page wouldn’t open. It may need a login, or not allow being read this way.', sources: page ? [{ title: new URL(link).hostname, url: link }] : [] }
       } else if (stuck) web = { opened: true, asked: [], text: 'Nothing was looked up or opened. Answer from what you have, and say what couldn’t be looked up or opened.', sources: [] }
-      if (asked.length) web = await lookUp(ai, w, asked)
+      if (asked.length) web = await lookUp(ai, w, asked, late)
       if (deeper) model = DEEP
     }
     if (!out.answer?.trim() && !out.suggestions?.length && !out.questions?.length && !out.boxes?.length) throw new Stop('NO_ANSWER', 502)

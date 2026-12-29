@@ -121,8 +121,11 @@ async function doSync() {
   if (!cfg.linked) return setStatus({ state: 'idle', email: s.user.email })
   setStatus({ state: 'syncing', email: s.user.email })
   try {
-    if (caughtUp) await prepared()
+    // Closing RANGE: what you logged goes first, since the phone may stop the page at any moment.
+    const leaving = document.visibilityState === 'hidden'
+    if (caughtUp && !leaving) await prepared()
     await push(s.user.id)
+    if (caughtUp && leaving) { await prepared(); await push(s.user.id) }
     if (await pull() || !caughtUp) {
       caughtUp = true
       await prepared()
@@ -135,6 +138,9 @@ async function doSync() {
     setStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) })
   }
 }
+
+/** What this device sent up since it opened, to tell its own changes from the other device's when they come back. */
+const sent = new Map<string, number>()
 
 async function push(userId: string) {
   const entries = Object.entries(dirty)
@@ -149,6 +155,7 @@ async function push(userId: string) {
     }))
     const { error } = await client!.from(REMOTE).upsert(rows, { onConflict: 'user_id,tbl,id' })
     if (error) throw new Error(error.message)
+    for (const r of rows) sent.set(`${r.tbl}|${r.id}`, r.updated_at)
     // Only clear entries that didn't change again while we were pushing.
     for (const [k, ts] of batch) if (dirty[k] === ts) delete dirty[k]
     saveDirty()
@@ -192,6 +199,7 @@ async function apply(rows: RemoteRow[]) {
   } finally { applying = false }
 }
 
+/** Brings the other device's changes in. True when there were any. */
 async function pull() {
   const cfg = readConfig()!
   // A minute of overlap covers rows committed slightly out of order.
@@ -199,7 +207,7 @@ async function pull() {
   const rows = await fetchSince(since)
   await apply(rows)
   if (rows.length) writeConfig({ ...readConfig()!, lastPull: rows[rows.length - 1].synced_at })
-  return rows.length > 0
+  return rows.some((r) => (!cfg.lastPull || r.synced_at > cfg.lastPull) && sent.get(`${r.tbl}|${r.id}`) !== Number(r.updated_at))
 }
 
 function markAll() {

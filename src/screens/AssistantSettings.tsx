@@ -31,7 +31,7 @@ export default function AssistantSettings() {
   return (
     <>
       <p style={muted}>Claude answers from your records. Names in your check-ins are swapped for labels first. It pauses for the month at KES 650.</p>
-      <p style={muted}>When you ask it to look something up, only the search words go out, with amounts and names taken off. Each search costs about KES 1.30 and counts towards the limit.</p>
+      <p style={muted}>When you ask it to look something up, only the search words go out, with your amounts and the names of people you check in with taken off. Each search costs about KES 1.30 and counts towards the limit.</p>
       <p style={muted}>When you save a link or a video, it fills in the title, skill, steps and matching idea board without asking. Most cost well under KES 1. A video it has to study closely can cost up to about KES 8. For a page only its address goes out; for a video, still pictures of it. Sound and YouTube videos go to Gemini on your free key.</p>
       {usage && <div className="stack" style={{ gap: 8 }}>
         <div className="between"><span style={{ fontSize: 16 }}>Used in {month}</span><span className="num" style={{ fontSize: 16, fontWeight: 650 }}>KES {usage.usedKes.toLocaleString('en-KE', { maximumFractionDigits: 1 })} of {usage.limitKes}</span></div>

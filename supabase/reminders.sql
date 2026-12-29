@@ -33,6 +33,8 @@ create table if not exists public.range_push (
 alter table public.range_push drop column if exists relay;
 -- Which setup this is, so RANGE can say when a newer one is waiting.
 alter table public.range_push add column if not exists setup int not null default 2;
+alter table public.range_push alter column setup set default 2;
+update public.range_push set setup = 2 where setup <> 2;
 alter table public.range_push enable row level security;
 drop policy if exists "Own devices only" on public.range_push;
 create policy "Own devices only" on public.range_push
@@ -132,7 +134,8 @@ returns boolean language sql stable security definer set search_path = '' as $$
     where s.device = p_device and s.kind like 'money-%' and ((s.kind = p_kind and s.day < p_day) or (s.kind <> p_kind and s.day = p_day)))
 $$;
 
--- When the morning line already gives the warning, the alert counts as sent with it. If that send fails, the alert still goes.
+-- When there's a warning in the morning, the 8 AM line gives it, or a stronger one (nothing spare until payday), so the
+-- alert counts as sent with it. If that send fails, the alert still goes.
 -- `p_first` = that line just went out for the first time, so it had what RANGE says now in it.
 create or replace function range_private.money_said(p_device text, p_kind text, p_day date, p_first boolean)
 returns void language sql security definer set search_path = '' as $$

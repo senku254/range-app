@@ -91,7 +91,7 @@ export async function buildLines(now = new Date()): Promise<ReminderLines> {
     // Once payday has come, the amounts wait for the salary.
     if (day >= period.next) return today ? `${today}.` : 'No spends logged today. Add any you missed.'
     const spare = Math.max(0, Math.min(env.left, left.balance === undefined ? env.left : left.spare))
-    if (weekday(day) === 6 && spare > 0 && goal) return `KES ${kes(spare)} is left from this week. Log anything else from today, then it can go toward ${buys(day).find((b) => b.toGo)?.name ?? goal.name}.`
+    if (weekday(day) === 6 && spare > 0 && goal) return `KES ${kes(spare)} is left from this week. Log anything else from today, then it can go toward ${ok(buys(day).find((b) => b.toGo)?.name) ?? ok(goal.name) ?? 'your goal'}.`
     if (warn && env.left <= 0) return `${overBy(env)} with ${plural(warn.days, 'day')} to come.`
     if (warn) return `${kes(env.spent)} of this week’s KES ${kes(env.weekCap)} is gone. KES ${kes(warn.perDay)} a day gets you to Sunday.`
     if (!today) return 'No spends logged today. Add any you missed.'
