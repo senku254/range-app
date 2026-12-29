@@ -1,8 +1,8 @@
 import Dexie, { type Table } from 'dexie'
 
 export type Tag = 'BODY' | 'VENTURE' | 'CLIENT' | 'LIFE' | 'STUDIO' | 'TASK'
-/** `rolls` counts the days a task was carried over; after three, the morning plan asks if you still want it. */
-export interface Task { id?: number; title: string; tag: Tag; date: string; done: boolean; doneAt?: number; createdAt: number; rolls?: number }
+/** `rolls` counts the days a task was carried over; after three, the morning plan asks if you still want it. `jobId` = the job it's a step of. */
+export interface Task { id?: number; title: string; tag: Tag; date: string; done: boolean; doneAt?: number; createdAt: number; rolls?: number; jobId?: number }
 export type CaptureType = 'IDEA' | 'TASK' | 'SHOT' | 'POSTER' | 'MONEY' | 'NOTE'
 export interface Capture { id?: number; text: string; type: CaptureType; audio?: Blob; durationSec?: number; createdAt: number; filed: boolean; filedTo?: string }
 export interface FocusSession { id?: number; title: string; startedAt: number; minutes: number }
@@ -61,12 +61,16 @@ export interface Save { id?: number; url: string; title: string; author?: string
 
 /** A change the assistant suggested. Nothing happens until you approve it. */
 export type Suggestion = { title: string; state: 'open' | 'done' | 'no' } & (
-  | { kind: 'tasks'; tasks: { title: string; date: string }[] }
+  | { kind: 'tasks'; tasks: { title: string; date: string }[]; job?: number }
+  | { kind: 'idea_draft'; idea: number; brief: string; shots: { size: ShotSize; text: string }[]; saves: number[] }
   | { kind: 'wishlist_order'; ids: number[] }
   | { kind: 'goal_order'; ids: string[] })
-export interface ChatMessage { who: 'me' | 'range'; text: string; at: number; from?: string[]; suggestions?: Suggestion[] }
-/** One conversation with the assistant. It goes 30 days after its last message. */
-export interface Chat { id?: number; createdAt: number; updatedAt: number; messages: ChatMessage[] }
+/** Something the assistant asks before it drafts, with answers to tap. `a` = what you answered. */
+export interface Question { q: string; options: string[]; a?: string }
+/** `web` = what was looked up for this answer, and the pages it came from. */
+export interface ChatMessage { who: 'me' | 'range'; text: string; at: number; from?: string[]; suggestions?: Suggestion[]; questions?: Question[]; web?: { asked: string[]; sources: { title: string; url: string }[] } }
+/** One conversation with the assistant. It goes 30 days after its last message. `idea` = the board it's about, if one was open. */
+export interface Chat { id?: number; createdAt: number; updatedAt: number; messages: ChatMessage[]; idea?: number }
 
 /** Fields that never leave the device: voice notes, uploaded videos and stills taken from them. */
 const DEVICE_ONLY = ['audio', 'media', 'poster'] as const

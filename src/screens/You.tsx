@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { openAssistant } from '../assistant'
 import { db, type Person, type TrainKind } from '../db'
 import { addDays, vibrate, ymd } from '../lib'
 import { bodyWeek, daysBetween, parseYmd, personDue } from '../life'
@@ -39,10 +40,10 @@ export default function You({ sub }: { sub?: string }) {
               <WeekCard />
             </div>
             <Section className="c5" title="Log a session" id="log"><LogSession /></Section>
-            <Section className="c12" label="Last 14 days" title="Sessions"><Recent /></Section>
+            <Section className="c12" title="Last 14 days" action={<Patterns />}><Recent /></Section>
           </>}
           {tab === 'habits' && <>
-            <Section className="c7" label="Last 14 days" title="Habits"><Habits /></Section>
+            <Section className="c7" title="Habits" action={<Patterns />}><Habits /></Section>
             <Section className="c5" label="Last night" title="Sleep"><Sleep /></Section>
           </>}
           {tab === 'people' && <Section className="c7" title="Check-ins"><People /></Section>}
@@ -51,6 +52,8 @@ export default function You({ sub }: { sub?: string }) {
     </>
   )
 }
+
+const Patterns = () => <button className="btn sm" onClick={() => openAssistant('Any patterns in my sleep, training and habits?')}>Look for patterns</button>
 
 function WeekCard() {
   const week = useLiveQuery(() => bodyWeek(), [ymd()])

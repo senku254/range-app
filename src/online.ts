@@ -22,6 +22,8 @@ export const MAX_CUSTOM = 8
 export const topicLabel = (id: string) => isCustom(id) ? customLabel(id) : TOPICS.find((t) => t.id === id)?.label ?? id
 
 const STALE = 15 * 60 * 1000
+/** How far ahead the calendar is read, so a deadline a few weeks out can be checked against it. */
+const CAL_DAYS = 31
 const apiError = async (r: Response) => {
   const ct = r.headers.get('content-type') ?? ''
   if (!ct.includes('json')) return 'The online helper is only available on the deployed app.'
@@ -39,7 +41,7 @@ export function refreshCalendar(force = false): Promise<string | null> {
     if (!force && cache && Date.now() - cache.fetchedAt < STALE) return null
     if (!navigator.onLine) return "You're offline. Showing the last saved calendar."
     try {
-      const r = await fetch('/api/calendar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, days: 7 }) })
+      const r = await fetch('/api/calendar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, days: CAL_DAYS }) })
       if (!r.ok) return await apiError(r)
       const j = await r.json() as CalCache
       await setKV('calendarCache', { fetchedAt: j.fetchedAt, events: j.events })

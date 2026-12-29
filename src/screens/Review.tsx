@@ -4,7 +4,7 @@ import { db, getKitOn, getKV, setKV, KIT_PATH } from '../db'
 import { addDays, kes, monthName, ymd } from '../lib'
 import { assistantError, draftReview } from '../assistant'
 import { currentGoal, DEFAULT_PLAN, getPlan, goalToSave, isEveryday, periodMoney, periodMoneyFacts, potBalance, potStatus, potTarget, type PeriodMoney } from '../money'
-import { countedDays, setFocus } from '../day'
+import { countedDays, setFocus, type FocusDone } from '../day'
 import { parseYmd } from '../life'
 import { Icon, Seg } from '../ui/bits'
 import { PageHero, PageTabs, Section } from '../ui/layout'
@@ -67,6 +67,8 @@ async function stats(from: string, to: string, startMs: number, endMs: number, p
     countedDays(startMs, endMs),
     getKitOn(), db.board.toArray(),
   ])
+  const [log, shots] = await Promise.all([getKV<FocusDone[]>('focusDoneLog', []), db.ideaItems.filter((x) => x.kind === 'SHOT' && !!x.doneAt && x.doneAt >= startMs && x.doneAt <= endMs).toArray()])
+  const inside = (at?: number) => !!at && at >= startMs && at <= endMs
   const sum = (k: string) => money.filter((m) => m.kind === k).reduce((a, b) => a + b.amount, 0)
   const cap = (await getPlan())?.dailyCap ?? DEFAULT_PLAN.dailyCap
   // The money side: this period against the one before, habits, pots and tips.
@@ -90,6 +92,9 @@ async function stats(from: string, to: string, startMs: number, endMs: number, p
     training: training.length,
     saved: sum('saved'), spent: sum('spent'), earned: sum('earned'),
     everyday: money.filter(isEveryday).reduce((a, b) => a + b.amount, 0), capTotal: cap * days,
+    // By name, so a draft can say what was finished and not only how many.
+    finished: [...new Set([...jobs.filter((j) => inside(j.doneAt)).map((j) => `${j.title} (delivered)`), ...tasks.filter((t) => t.done).map((t) => t.title), ...log.filter((d) => inside(d.at)).map((d) => d.title)])].slice(0, 25),
+    shotsGot: shots.length,
     jobsOpen: jobs.filter((j) => j.stage < 4).length,
     gates,
     next90: { done: vt.filter((t) => t.done).length, total: vt.length },
@@ -109,9 +114,11 @@ export default function Review() {
   const [saved, setSaved] = useState(false)
   const [ai, setAi] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
-  useEffect(() => { setDraft(notes ?? {}); setSaved(false); setAi('') }, [notes, r.key])
+  const [filled, setFilled] = useState(0)
+  useEffect(() => { setDraft(notes ?? {}); setSaved(false); setAi(''); setFilled(0) }, [notes, r.key])
   const kitOn = useLiveQuery(() => getKitOn(), []) ?? false
   const c = cadence(kitOn)[period]
+  const boxes = [...c.prompts, ...c.past.filter(([k]) => notes?.[k])]
 
   const save = async () => {
     await setKV(`review:${r.key}`, { ...draft, savedOn: draft.savedOn || ymd() })
@@ -127,9 +134,13 @@ export default function Review() {
       const facts = `Period ${r.label}. Court ${s.courtWent} of ${s.soFar} days. Other training ${s.training} sessions. Days that counted (10+ minutes on the one thing, or it got finished) ${s.counted} of ${s.soFar}. Focus ${s.focusCount} blocks, ${s.focusMin} min. Tasks ${s.tasksDone}/${s.tasksTotal} done. Moved to goals KES ${kes(s.saved)}, spent ${kes(s.spent)} (everyday ${kes(s.everyday)} against a ${kes(s.capTotal)} cap), earned ${kes(s.earned)}. Jobs open ${s.jobsOpen}.`
       const money = period === 'quarter' ? '' : ` ${periodMoneyFacts(s.pm, (id) => s.potNames[id] ?? id, s.goalPace, period)}`
       const ask = period === 'quarter'
-        ? `Write my ${period} review in 4 short lines: what went well, what slipped, one pattern you notice, and one concrete thing for next ${period}.`
-        : `Write my ${period} review in 5 short lines: what went well, what slipped, one pattern you notice, one money tip for next ${period} drawn from the money numbers (name the habit and roughly what changing it saves in KES), and one concrete thing for next ${period}.`
-      setAi(await draftReview(`${ask} Base it on these period numbers and the records. ${facts}${money}`))
+        ? `Draft my ${period} review. "answer": 2 short lines, what slipped and one pattern you notice.`
+        : `Draft my ${period} review. "answer": 3 short lines, what slipped, one pattern you notice, and one money tip for next ${period} drawn from the money numbers (name the habit and roughly what changing it saves in KES).`
+      const d = await draftReview(`${ask} Base it on these period numbers and the records. Name the actual jobs, tasks, shots and buys. The "next" box, if there is one, is a single specific thing under 60 characters that starts with a verb, because it goes on Today. Finished in this period: ${s.finished.join('; ') || 'nothing logged'}.${s.shotsGot ? ` ${s.shotsGot} shots got.` : ''} ${facts}${money}`, boxes)
+      // Only empty boxes are filled: what you've written yourself stays.
+      const empty = boxes.filter(([k]) => !draft[k]?.trim() && d.boxes[k])
+      setDraft((now) => ({ ...now, ...Object.fromEntries(empty.filter(([k]) => !now[k]?.trim()).map(([k]) => [k, d.boxes[k]])) }))
+      setAi(d.text); setFilled(empty.length); setSaved(false)
     } catch (e) { setAi(assistantError(e)) } finally { setAiBusy(false) }
   }
 
@@ -178,7 +189,8 @@ export default function Review() {
             action={<button className="btn sm" onClick={writeWithAI} disabled={aiBusy}><Icon name="spark" size={16} color="var(--ochre)" />{aiBusy ? 'Writing…' : 'Draft with AI'}</button>}>
             <div className="card stack" style={{ gap: 18 }}>
               {ai && <div style={{ fontSize: 16, lineHeight: 1.6, whiteSpace: 'pre-wrap', color: 'var(--muted)' }}>{ai}</div>}
-              {[...c.prompts, ...c.past.filter(([k]) => notes?.[k])].map(([k, q]) => (
+              {!!filled && !saved && <p className="small" role="status" style={{ margin: 0 }}>Drafted from your numbers. Change anything you like, then save it.</p>}
+              {boxes.map(([k, q]) => (
                 <label key={k} className="field">
                   <span style={{ fontSize: 17, fontWeight: 600 }}>{q}</span>
                   <textarea className="input" rows={k === 'next' ? 2 : 3} value={draft[k] ?? ''} onChange={(e) => { setDraft({ ...draft, [k]: e.target.value }); setSaved(false) }} style={{ width: '100%', resize: 'vertical', lineHeight: 1.5 }} />

@@ -4,6 +4,7 @@ import { db, type Idea, type IdeaItem, type IdeaKind, type ShotSize } from '../d
 import { vibrate, ymd } from '../lib'
 import { dueText } from '../life'
 import { aiErrorText, draftShots, shootPrep } from '../ai'
+import { openAssistant } from '../assistant'
 import { ideaContext, SKILL_LABEL } from '../skills'
 import { SuggestList, useSuggest } from './Skills'
 import { findLinks, LABEL, parseEmbed, resolveShort, type Embed } from '../embed'
@@ -172,6 +173,7 @@ function Board({ id }: { id: number }) {
         sub={[idea.brief.split('\n')[0], idea.due && `Due ${dueText(idea.due).toLowerCase()}`].filter(Boolean).join('. ') || undefined}>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
           <button className={`btn${idea.spotlight ? ' light' : ''} stamp`} onClick={spot} aria-pressed={idea.spotlight}><Icon name="spark" size={16} color={idea.spotlight ? '#0B0B0C' : undefined} />{idea.spotlight ? 'Spotlit on Today' : 'Spotlight on Today'}</button>
+          {idea.status !== 'done' && <button className="btn" onClick={() => openAssistant('Help me develop this idea')}>Develop it with RANGE</button>}
         </div>
       </PageHero>
       <PageTabs tabs={tabs} value={tab} onChange={setTab} label="Board" />
@@ -426,7 +428,8 @@ function Brief({ idea }: { idea: Idea }) {
   const [title, setTitle] = useState(idea.title)
   const [brief, setBrief] = useState(idea.brief)
   const [sure, setSure] = useState(false)
-  useEffect(() => { setTitle(idea.title); setBrief(idea.brief) }, [idea.id]) // eslint-disable-line
+  // Also when a draft lands on the board from the assistant while this is open.
+  useEffect(() => { setTitle(idea.title); setBrief(idea.brief) }, [idea.id, idea.title, idea.brief])
   const save = (patch: Partial<Idea>) => db.ideas.update(idea.id!, patch)
   return (
     <div className="grid-12">

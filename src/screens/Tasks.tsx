@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getKitOn, type Errand, type Job, type Task } from '../db'
+import { clashes } from '../clash'
 import { ymd } from '../lib'
 import { dayList, tickItem, type DayItem } from '../day'
 import { dueText } from '../life'
+import { refreshCalendar } from '../online'
 import { Check, Icon } from '../ui/bits'
 import { ItemRow, LineHead } from '../ui/day'
 import { toast } from '../ui/toast'
@@ -16,13 +18,15 @@ export default function Tasks() {
   const errands = useLiveQuery(() => db.errands.filter((e) => !e.done).toArray(), [])
   const jobs = useLiveQuery(() => db.jobs.filter((j) => j.stage < 4).toArray(), [])
   const kit = useLiveQuery(async () => (await getKitOn()) ? db.ventureTasks.orderBy('order').filter((t) => !t.done).toArray() : [], [])
+  const clash = useLiveQuery(() => clashes(), [])
+  useEffect(() => { void refreshCalendar() }, [])
   if (!list || !tasks || !errands || !jobs || !kit) return null
 
   const rows = [...tasks.map((r) => ({ kind: 'task' as const, r, due: r.date })), ...errands.map((r) => ({ kind: 'errand' as const, r, due: r.due }))]
   const now = rows.filter((x) => x.due && x.due <= today)
   const ahead = rows.filter((x) => x.due > today).sort((a, b) => a.due.localeCompare(b.due))
   const undated = rows.filter((x) => !x.due)
-  const row = (x: typeof rows[number]) => <EditRow key={`${x.kind}-${x.r.id}`} kind={x.kind} r={x.r} due={x.due} today={today} />
+  const row = (x: typeof rows[number]) => <EditRow key={`${x.kind}-${x.r.id}`} kind={x.kind} r={x.r} due={x.due} today={today} of={x.kind === 'task' ? jobs.find((j) => j.id === x.r.jobId)?.title : undefined} />
   const doneToday = list.filter((i) => i.done)
   return (
     <div className="page" style={{ maxWidth: 760 }}>
@@ -38,7 +42,7 @@ export default function Tasks() {
         {undated.length > 0 && <section><LineHead title="No date" note="Pick one to see it on Today" /><div className="items">{undated.map(row)}</div></section>}
         {jobs.length > 0 && <section>
           <LineHead title="Jobs" note={<a href="#/studio" className="textbtn" style={{ minHeight: 0 }}>Open Studio</a>} />
-          <div className="items">{jobs.sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).map((j) => <JobRow key={j.id} j={j} today={today} />)}</div>
+          <div className="items">{jobs.sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).map((j) => <JobRow key={j.id} j={j} today={today} clash={clash?.find((c) => c.kind === 'job' && c.id === j.id)?.text} />)}</div>
         </section>}
         {kit.length > 0 && <section>
           <LineHead title="RANGE Kit steps" note={<a href="#/kit" className="textbtn" style={{ minHeight: 0 }}>Open RANGE Kit</a>} />
@@ -49,14 +53,14 @@ export default function Tasks() {
   )
 }
 
-const TickRow = ({ kind, id, title, note, hot }: { kind: DayItem['kind']; id: number; title: string; note?: string; hot?: boolean }) => (
+const TickRow = ({ kind, id, title, note, hot, under }: { kind: DayItem['kind']; id: number; title: string; note?: string; hot?: boolean; under?: string }) => (
   <button className="item" aria-pressed="false" onClick={async () => { await tickItem({ kind, id }, true); toast(kind === 'job' ? 'Marked delivered' : 'Done', () => tickItem({ kind, id }, false)) }}>
-    <Check on={false} /><span className="t">{title}</span>{note && <span className={`n${hot ? ' hot' : ''}`}>{note}</span>}
+    <Check on={false} /><span className="t">{title}{under && <span className="small" style={{ display: 'block', color: '#FF9A52' }}>{under}</span>}</span>{note && <span className={`n${hot ? ' hot' : ''}`}>{note}</span>}
   </button>
 )
-const JobRow = ({ j, today }: { j: Job; today: string }) => <TickRow kind="job" id={j.id!} title={j.title} note={j.due ? dueText(j.due, today) : 'No date'} hot={!!j.due && j.due <= today} />
+const JobRow = ({ j, today, clash }: { j: Job; today: string; clash?: string }) => <TickRow kind="job" id={j.id!} title={j.title} note={j.due ? dueText(j.due, today) : 'No date'} hot={!!j.due && j.due <= today} under={clash} />
 
-function EditRow({ kind, r, due, today }: { kind: 'task' | 'errand'; r: Task | Errand; due: string; today: string }) {
+function EditRow({ kind, r, due, today, of }: { kind: 'task' | 'errand'; r: Task | Errand; due: string; today: string; of?: string }) {
   const id = r.id!
   const first = (r as Errand).firstDue ?? due
   const move = async (date: string) => {
@@ -70,7 +74,7 @@ function EditRow({ kind, r, due, today }: { kind: 'task' | 'errand'; r: Task | E
   return (
     <div className="item" style={{ gap: 4, padding: 0 }}>
       <button className="item" style={{ flex: 1, width: 'auto', minWidth: 0 }} aria-pressed="false" onClick={async () => { await tickItem({ kind, id }, true); toast('Done', () => tickItem({ kind, id }, false)) }}>
-        <Check on={false} /><span className="t">{r.title}{first && first !== today && <span className="small" style={{ display: 'block', color: first < today ? '#FF9A52' : undefined }}>{dueText(first, today)}</span>}</span>
+        <Check on={false} /><span className="t">{r.title}{(of || (first && first !== today)) && <span className="small" style={{ display: 'block' }}>{first && first !== today && <span style={{ color: first < today ? '#FF9A52' : undefined }}>{dueText(first, today)}{of && ', '}</span>}{of && `${first && first !== today ? 'for' : 'For'} ${of}`}</span>}</span>
       </button>
       <label className="iconbtn" style={{ position: 'relative' }} title="Move to another day">
         <Icon name="today" size={18} /><span className="vh">Move {r.title} to</span>
