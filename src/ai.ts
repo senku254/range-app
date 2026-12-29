@@ -1,16 +1,25 @@
-import { db, getKitOn, getKV, PHASES } from './db'
-import { ymd, kes } from './lib'
-import type { CalCache, FeedCache } from './online'
+import { clashes } from './clash'
+import { db, getKitOn, getKV, PHASES, type BoardItem, type Goal, type Idea, type Job, type Save } from './db'
+import { addDays, ymd, kes } from './lib'
+import { eventDay, type CalCache, type FeedCache } from './online'
 import { bodyLifeSnapshot, lifeDue } from './life'
-import { getFuliza, moneySnapshot } from './money'
+import { getFuliza, moneySnapshot, orderRefs } from './money'
 import { nameShield } from './names'
 import { planLine } from './day'
+import { bodyPatterns } from './patterns'
+import { ideaContext, SKILLS, suggest } from './skills'
 
-/** Everything Ask RANGE can see. It goes to Claude through RANGE's own server, never to Gemini. */
-export async function snapshot() {
+const STAGE = ['brief', 'refs', 'draft', 'revisions', 'delivered']
+const one = (t: string) => t.replace(/\s+/g, ' ').trim()
+
+/** The records a suggestion can point at. In what's sent they're called w1, g1, i1, j1 and s1, counting from the first of each list. */
+export interface Refs { goals: Goal[]; wishes: BoardItem[]; ideas: Idea[]; jobs: Job[]; saves: Save[] }
+
+/** Everything Ask RANGE can see, and what its refs stand for. It goes to Claude through RANGE's own server, never to Gemini. */
+export async function snapshot(boardId?: number) {
   const today = ymd()
-  const [tasks, gates, vt, moneyFacts, money, jobs, captures, court, lock, focus] = await Promise.all([
-    db.tasks.filter((t) => !t.done).toArray(),
+  const [tasks, gates, vt, moneyFacts, money, allJobs, captures, court, lock, focus] = await Promise.all([
+    db.tasks.toArray(),
     db.gates.orderBy('order').toArray(),
     db.ventureTasks.orderBy('order').toArray(),
     moneySnapshot(),
@@ -23,14 +32,29 @@ export async function snapshot() {
   ])
   const kitOn = await getKitOn()
   const [cal, feed] = await Promise.all([getKV<CalCache | null>('calendarCache', null), getKV<FeedCache | null>('feedCache', null)])
-  const bodyLife = await bodyLifeSnapshot()
-  const [ideas, saves] = await Promise.all([db.ideas.filter((i) => i.status !== 'done').toArray(), db.saves.orderBy('createdAt').reverse().limit(60).toArray()])
-  return {
+  const [bodyLife, patterns, clash, order, board] = await Promise.all([bodyLifeSnapshot(), bodyPatterns(today), clashes(today), orderRefs(), boardId ? db.ideas.get(boardId) : undefined])
+  const [shots, ideas, recent, items, near] = await Promise.all([
+    db.ideaItems.where('kind').equals('SHOT').toArray(),
+    db.ideas.filter((i) => i.status !== 'done' || i.id === boardId).toArray(),
+    db.saves.orderBy('createdAt').reverse().limit(60).toArray(),
+    board ? db.ideaItems.where('ideaId').equals(board.id!).sortBy('order') : [],
+    board ? suggest(ideaContext(board), 6, board.id) : [],
+  ])
+  // Saves that fit the open board go along even when they're older than the last sixty.
+  const older = await db.saves.bulkGet(near.filter((n) => n.kind === 'save' && !recent.some((s) => s.id === n.id)).map((n) => n.id))
+  const saves = [...recent, ...older.filter((s): s is Save => !!s)]
+  const jobs = allJobs.filter((j) => j.stage < 4).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'))
+  // Each job and board leads with the next thing to do on it, the way Money leads with the next thing to buy.
+  const nextStep = (id: number) => { const of = tasks.filter((t) => t.jobId === id), t = of.filter((x) => !x.done).sort((a, b) => a.date.localeCompare(b.date) || a.id! - b.id!)[0]; return t ? `, next step: ${t.title} on ${t.date}` : of.length ? ', every step done' : ', not broken into steps' }
+  const nextShot = (id: number) => { const of = shots.filter((x) => x.ideaId === id), x = of.filter((y) => !y.done).sort((a, b) => a.order - b.order)[0]; return x ? `, next shot: ${x.text}` : of.length ? ', every shot got' : ', no shots yet' }
+  const soon = ymd(addDays(new Date(), 21))
+  const refs: Refs = { ...order, ideas, jobs, saves }
+  const records = {
     ...bodyLife,
     today,
     monthlyLock: lock,
     oneFocus: focus.title,
-    openTasks: tasks.map((t) => ({ title: t.title, tag: t.tag, date: t.date })),
+    openTasks: tasks.filter((t) => !t.done).map((t) => ({ title: t.title, tag: t.tag, date: t.date, ...(t.jobId && { stepOf: allJobs.find((j) => j.id === t.jobId)?.title }) })),
     ...(kitOn && { rangeKit: {
       phase: PHASES[0],
       gates: gates.map((g) => `${g.label}: ${g.value}/${g.target}`),
@@ -38,14 +62,24 @@ export async function snapshot() {
     } }),
     money: moneyFacts,
     recentMoney: money.map((m) => `${m.date} ${m.kind === 'saved' ? (m.amount < 0 ? 'out of a goal' : 'into a goal') : m.kind} KES ${kes(Math.abs(m.amount))}${m.category ? ` [${m.category}${m.big ? ', big one-off' : ''}]` : ''}${m.source ? ` [${m.source}]` : ''} ${m.note}`),
-    jobs: jobs.map((j) => `${j.code} ${j.title} (${j.client}) stage ${['brief', 'refs', 'draft', 'revisions', 'delivered'][j.stage]} due ${j.due || 'none'}`),
+    jobs: jobs.map((j, i) => `j${i + 1} ${j.title} (${j.client}, ${j.kind.toLowerCase()}) stage ${STAGE[j.stage]}, due ${j.due || 'none'}${nextStep(j.id!)}${j.notes ? `. Notes: ${one(j.notes).slice(0, 300)}` : ''}`),
+    deliveredJobs: allJobs.filter((j) => j.stage >= 4).slice(-10).map((j) => j.title),
+    deadlineClashes: clash.map((c) => `${c.title}: ${c.text}`),
     recentCaptures: captures.map((c) => `${c.type}: ${c.text || '(voice note)'}${c.filed ? '' : ' [unsorted]'}`),
     courtLast14Days: court.map((c) => `${c.date} ${c.status}`),
-    calendarNext7Days: cal ? cal.events.map((e) => `${e.allDay ? e.start : new Date(e.start).toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.allDay ? ' (all day)' : ''} ${e.title}${e.location ? ` @ ${e.location}` : ''}`) : 'calendar not connected',
-    ideaBoards: ideas.map((i) => `${i.spotlight ? '[SPOTLIGHT] ' : ''}${i.title} (${i.kind.toLowerCase()}, ${i.status}${i.due ? `, for ${i.due}` : ''})${i.brief ? `: ${i.brief.slice(0, 160)}` : ''}`),
-    skillLibrary: saves.map((s) => `${s.title || s.note} [${s.skills.join(', ')}]${s.tip ? ` tip: ${s.tip}` : ''}${s.note && s.title ? ` note: ${s.note}` : ''}${s.lesson ? ` lesson: ${s.lesson.replace(/\s+/g, ' ').slice(0, 400)}` : ''}${s.tried.length ? ` (tried ${s.tried.length}x)` : ''}`),
+    calendarNext3Weeks: cal ? cal.events.filter((e) => eventDay(e) <= soon).slice(0, 80).map((e) => `${e.allDay ? e.start : new Date(e.start).toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.allDay ? ' (all day)' : ''} ${e.title}${e.location ? ` @ ${e.location}` : ''}`) : 'calendar not connected',
+    bodyPatterns: patterns,
+    ideaBoards: ideas.map((i, n) => `i${n + 1} ${i.spotlight ? '[SPOTLIGHT] ' : ''}${i.title} (${i.kind.toLowerCase()}, ${i.status}${i.due ? `, for ${i.due}` : ''}${nextShot(i.id!)})${i.brief ? `: ${i.brief.slice(0, 160)}` : ''}`),
+    ...(board && { openBoard: {
+      ref: `i${ideas.findIndex((i) => i.id === board.id) + 1}`, title: board.title, kind: board.kind.toLowerCase(), stage: board.status, forDate: board.due || 'none', brief: board.brief.slice(0, 3000) || '(empty)',
+      shots: items.filter((x) => x.kind === 'SHOT').map((x) => `${x.size ?? 'MED'} ${x.text}${x.done ? ' (got it)' : ''}`),
+      moodboard: items.filter((x) => x.kind === 'REF').map((x) => [x.title, x.text].filter(Boolean).join(': ') || x.url || '').slice(0, 30),
+      savesThatMayHelp: near.filter((n) => n.kind === 'save').map((n) => `s${saves.findIndex((s) => s.id === n.id) + 1}`),
+    } }),
+    skillLibrary: saves.map((s, i) => `s${i + 1} ${s.title || s.note} [${s.skills.join(', ')}]${s.tip ? ` tip: ${s.tip}` : ''}${s.note && s.title ? ` note: ${s.note}` : ''}${s.lesson ? ` lesson: ${one(s.lesson).slice(0, 400)}` : ''}${s.tried.length ? ` (tried ${s.tried.length}x)` : ''}`),
     interestHeadlines: (feed?.items ?? []).slice(0, 10).map((i) => `[${i.topic}] ${i.title}`),
   }
+  return { records, refs }
 }
 
 type Part = { text: string } | { inlineData: { mimeType: string; data: string } }
@@ -95,7 +129,6 @@ export async function draftShots(title: string, brief: string, refs: string[], e
 
 /** Skill tags and a one-line takeaway for a saved tutorial or reference. */
 export async function classifySave(title: string, note: string, url: string): Promise<{ skills: string[]; tip: string }> {
-  const { SKILLS } = await import('./skills')
   const names = await nameShield()
   const out = await gemini([{ text: names.hide(`A filmmaker and designer saved this link to learn from.
 LINK: ${url}
@@ -146,7 +179,6 @@ export interface Learned { transcript: string; lesson: string; tip: string; skil
 
 /** Transcript and the lesson of a saved video, from its sound and (for uploads) stills. */
 export async function learnFromMedia(o: { audio?: Blob; frames?: string[]; title: string; note: string; truncatedAt?: number }): Promise<Learned> {
-  const { SKILLS } = await import('./skills')
   const prompt = LEARN.replace('{IDS}', SKILLS.map((s) => `${s.id} (${s.label})`).join(', '))
   const about = o.audio
     ? o.truncatedAt ? `\n(The sound is the first ${Math.round(o.truncatedAt / 60)} minutes only.)` : ''

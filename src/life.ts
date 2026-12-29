@@ -87,7 +87,7 @@ export async function bodyLifeSnapshot() {
     bodyWeek(),
   ])
   return {
-    bodyThisWeek: `${week.sessions} of ${week.target} sessions (court ${week.courtDays}, other ${week.sessions - week.courtDays}), ${week.minutes} min logged`,
+    bodyThisWeek: `${week.sessions} of ${week.target} sessions (court ${week.courtDays}, other ${week.sessions - week.courtDays}), ${week.minutes} min logged. ${week.sessions >= week.target ? 'Target reached.' : `${week.target - week.sessions} to go, with ${week.per.filter((p) => p.date > today).length} days left after today.`}`,
     trainingLast14Days: training.map((t) => `${t.date} ${t.kind} ${t.minutes}min effort ${t.effort}/5${t.note ? ` ${t.note}` : ''}`),
     habits: habits.map((h) => `${h.name}: ${habitDays.filter((d) => d.habitId === h.id).length}/14 days${habitDays.some((d) => d.habitId === h.id && d.date === today) ? ', done today' : ''}`),
     sleepLast7Nights: sleep.map((s) => `${s.date} ${s.hours}h`),

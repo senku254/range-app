@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { transcribe, aiErrorText } from '../ai'
+import { openAssistant } from '../assistant'
+import { clashes } from '../clash'
+import { tickItem } from '../day'
+import { dueText } from '../life'
+import { refreshCalendar } from '../online'
 import { db, getKitOn, type Capture, type Job } from '../db'
 import { kes, vibrate, ymd } from '../lib'
 import { getIncomeTo, routeIncome } from '../money'
-import { Icon } from '../ui/bits'
+import { Check, Icon } from '../ui/bits'
 import { Tilt } from '../ui/depth'
 import { PageHero, PageTabs } from '../ui/layout'
 import { toast } from '../ui/toast'
@@ -44,6 +49,8 @@ const setStage = (j: Job, stage: number) => db.jobs.update(j.id!, stage >= 4 ? {
 
 function Jobs() {
   const jobs = useLiveQuery(() => db.jobs.orderBy('createdAt').reverse().toArray(), [])
+  const clash = useLiveQuery(() => clashes(), [])
+  useEffect(() => { void refreshCalendar() }, [])
   const [adding, setAdding] = useState(false)
   const active = (jobs ?? []).filter((j) => j.stage < 4)
   const delivered = (jobs ?? []).filter((j) => j.stage >= 4)
@@ -54,6 +61,7 @@ function Jobs() {
         <Tilt key={j.id} className="card cut" max={4}>
           <div className="between"><L>{sentence(j.client)} {j.kind.toLowerCase()}, {j.code}</L><L color={j.due ? 'var(--orange)' : undefined}>{j.due ? `Due ${new Date(j.due + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : 'No date'}</L></div>
           <div className="serif" style={{ fontSize: 30, lineHeight: 1.1, color: 'var(--sand2)', marginTop: 10 }}>{j.title}</div>
+          {clash?.filter((c) => c.kind === 'job' && c.id === j.id).map((c) => <p key={c.id} className="clash"><Icon name="warn" size={18} color="var(--orange)" /><span>{c.text}</span></p>)}
           <div className="row" style={{ gap: 4, marginTop: 4 }}>
             {STAGES.map((s, i) => (
               <button key={s} aria-label={`Set stage ${s}`} onClick={() => { vibrate(15); setStage(j, i) }} style={{ flex: 1, height: 44, border: 0, padding: 0, background: 'transparent', display: 'flex', alignItems: 'center' }}>
@@ -63,6 +71,7 @@ function Jobs() {
           </div>
           <div className="between" style={{ marginTop: -4 }}><span style={{ fontSize: 15, color: 'var(--muted)' }}>{STAGES[j.stage]}</span>
             <button onClick={() => { vibrate(20); setStage(j, Math.min(4, j.stage + 1)) }} className="textbtn">{j.stage === 3 ? 'Delivered' : `To ${STAGES[j.stage + 1].toLowerCase()}`} <Icon name="arrow" size={14} /></button></div>
+          <JobSteps j={j} />
           {j.stage >= 1 && <JobTips title={j.title} kind={j.kind} stage={j.stage} />}
           <JobFee j={j} />
         </Tilt>
@@ -109,6 +118,27 @@ function JobFee({ j, inline }: { j: Job; inline?: boolean }) {
     <div className="row" style={{ gap: 12, marginTop: inline ? 0 : 12 }}>
       <button className="textbtn quiet" onClick={() => setEdit(true)}>{j.fee ? `KES ${kes(j.fee)}` : 'Add fee'}</button>
       {(j.stage >= 4 || inline) && <button className="textbtn" onClick={paid}>Paid</button>}
+    </div>
+  )
+}
+
+/** The steps a job was broken into, next one first, or a way to break it up. They're ordinary tasks, so they also show on Today. */
+function JobSteps({ j }: { j: Job }) {
+  const steps = useLiveQuery(() => db.tasks.filter((t) => t.jobId === j.id).toArray(), [j.id])
+  if (!steps) return null
+  if (!steps.length) return <button className="textbtn" style={{ marginTop: 4 }} onClick={() => openAssistant(`Break “${j.title}” into steps`)}>Break it into steps</button>
+  const open = steps.filter((t) => !t.done).sort((a, b) => a.date.localeCompare(b.date) || a.id! - b.id!)
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="between"><span className="label">{open.length ? 'Next steps' : 'Every step is done'}</span><span className="small">{steps.length - open.length} of {steps.length} done</span></div>
+      <div className="items">
+        {open.slice(0, 3).map((t) => (
+          <button key={t.id} className="item" aria-pressed="false" onClick={async () => { vibrate(15); await tickItem({ kind: 'task', id: t.id! }, true); toast('Done', () => tickItem({ kind: 'task', id: t.id! }, false)) }}>
+            <Check on={false} /><span className="t">{t.title}</span><span className={`n${t.date < ymd() ? ' hot' : ''}`}>{dueText(t.date)}</span>
+          </button>
+        ))}
+      </div>
+      {open.length > 3 && <a href="#/tasks" className="textbtn quiet">{open.length - 3} more in Tasks</a>}
     </div>
   )
 }
